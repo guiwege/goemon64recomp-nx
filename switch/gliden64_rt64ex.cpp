@@ -299,6 +299,7 @@ struct LoadedMatrix {
 	u32 group = 0;
 	u32 group_index = 0;
 	u32 group_flags = 0;
+	u32 serial = 0; // object (SkipAll) a matrix was emitted under
 };
 
 std::vector<LoadedMatrix> matrices_current;
@@ -320,10 +321,20 @@ std::vector<MatrixGroup> model_groups{{false, 0, 0}};
 std::vector<MatrixGroup> projection_groups{{false, 0, 0}};
 std::map<u32, u32> group_counts;
 std::map<u64, size_t> previous_by_group;
+u32 object_serial = 0;
+
+// Every interpolation component of the group left at SKIP. This is the outer
+// gEXMatrixGroupSkipAll that func_80016C44 pushes for every object.
+constexpr u32 SKIP_ALL_COMPONENTS = 0x03C1FFF8;
+
+bool skip_all_flags(u32 flags) {
+	return (flags & SKIP_ALL_COMPONENTS) == 0;
+}
 
 void reset_matrix_groups() {
 	model_groups.assign(1, {false, 0, 0});
 	projection_groups.assign(1, {false, 0, 0});
+	object_serial = 0;
 }
 
 u64 group_key(u32 id, u32 index) {
@@ -551,6 +562,7 @@ FrameBuffer *saved_frame() {
 }
 
 void tag_matrix_group(LoadedMatrix &loaded) {
+	loaded.serial = object_serial;
 	const MatrixGroup &group =
 		(loaded.param & G_MTX_PROJECTION) ? projection_groups.back() : model_groups.back();
 	if (!group.set || group.id == G_EX_ID_AUTO)
@@ -565,6 +577,27 @@ void tag_matrix_group(LoadedMatrix &loaded) {
 	loaded.group = group.id;
 	loaded.group_index = group_counts[group.id]++;
 	loaded.group_flags = group.flags;
+}
+
+// A skeleton root is emitted under gEXMatrixGroupSkipAll, but its world
+// translation still has to interpolate: the limbs are only relative to it, so
+// leaving it at the game tick makes the whole character step against the
+// interpolated camera (visible as trembling while the camera pans). The limbs
+// are emitted right after the root, nested under the same object serial, with
+// real interpolation groups. A plain object that asked to skip (snow, a reset,
+// the file-select arrow) has no such matrices, so it keeps its SkipAll.
+bool has_interpolated_sibling(size_t rank) {
+	const LoadedMatrix &root = matrices_current[rank];
+	for (size_t i = rank + 1; i < matrices_current.size(); i++) {
+		const LoadedMatrix &m = matrices_current[i];
+		if (m.serial != root.serial)
+			break;
+		if (m.param & G_MTX_PROJECTION)
+			continue;
+		if (m.pairing == Pairing::ById && !skip_all_flags(m.group_flags))
+			return true;
+	}
+	return false;
 }
 
 ptrdiff_t id_twin(const LoadedMatrix &now) {
@@ -693,12 +726,17 @@ bool lerp_decomposed(f32 out[4][4], const f32 before[4][4], const f32 now[4][4],
 } // namespace
 
 static void interp_push_matrix_group(u32 id, u32 flags) {
-	std::vector<MatrixGroup> &stack = _SHIFTR(flags, 1, 1) != 0 ? projection_groups : model_groups;
+	const bool projection = _SHIFTR(flags, 1, 1) != 0;
+	std::vector<MatrixGroup> &stack = projection ? projection_groups : model_groups;
 	const MatrixGroup group{true, id, flags};
 	if (_SHIFTR(flags, 0, 1) != 0 && stack.size() < GROUP_STACK_LIMIT)
 		stack.push_back(group);
 	else
 		stack.back() = group;
+	// One serial per object: func_80016C44 pushes SkipAll once per object, so
+	// the matrices after it (including nested limb groups) share it.
+	if (!projection && skip_all_flags(flags))
+		++object_serial;
 }
 
 static void interp_pop_matrix_group(u32 count, bool projection) {
@@ -787,20 +825,48 @@ void RT64EX_OnMatrix(u32 address, u8 param, f32 mtx[4][4]) {
 	}
 	if (now.pairing == Pairing::Ignored)
 		return;
-	// Goemon's scenery is 2D parallax texrects (the one-piece BG path). Those
-	// UVs tick at 30 fps. Interpolating the look-at / camera projection moves
-	// 3D actors on the in-between frame while the BG stays put — character-only
-	// jitter on lateral pans, plus the one-frame "wrong scene" flash from a
-	// mismatched view. Leave the view at the game tick; interpolate modelview
-	// (bones) only.
-	if (now.param & G_MTX_PROJECTION)
-		return;
+	u32 flags = now.pairing == Pairing::ById ? now.group_flags : 0xFFFFFFFF;
+	// Skeleton roots (player and NPCs) are the outer SkipAll group's matrices.
+	// The limbs that follow carry interpolated bone matrices relative to this
+	// root, so if the root stays at the game tick the whole character steps
+	// against the interpolated camera. Interpolate it like a decomposed object
+	// when real group-tagged children follow; a genuinely skipped object (snow,
+	// reset, arrow) has none and keeps its SkipAll behaviour.
+	if (now.pairing == Pairing::ById && !(now.param & G_MTX_PROJECTION) && skip_all_flags(flags)) {
+		if (!has_interpolated_sibling(rank))
+			return;
+		static bool logged_root_interp = false;
+		if (!logged_root_interp) {
+			logged_root_interp = true;
+			nx_log("RT64EX skeleton root interpolated (group=%u index=%u)", now.group, now.group_index);
+		}
+		flags = 0xFFFFFFFF;
+	}
+	// The camera lives on the projection stack: a frustum LOAD plus the look-at
+	// MULs. Static scenery (buildings, street, walls) never changes its own
+	// modelview, so the only way those objects move on screen is the view. Lerp
+	// the projection too, or the whole 3D world keeps ticking at 30 fps while
+	// the characters glide at 60. A projection tagged with a group id pairs with
+	// the same camera as last frame; the untagged case goes through
+	// projection_twin, which pairs the Nth matrix of the same kind (LOAD vs MUL,
+	// perspective vs affine) and rejects a view that jumped (camera cut). The far
+	// parallax background is still baked into texrect UVs at the game tick
+	// (patches/background.c) and therefore lags one field behind the 3D world; it
+	// is a separate layer, not the town geometry, so it does not need a camera
+	// matrix of its own here.
 	const ptrdiff_t twin = now.pairing == Pairing::ById ? id_twin(now) : find_twin(rank);
 	if (twin < 0)
 		return;
+	if (now.param & G_MTX_PROJECTION) {
+		static bool logged_camera_interp = false;
+		if (!logged_camera_interp) {
+			logged_camera_interp = true;
+			nx_log("RT64EX camera projection interpolated (param=0x%02X pairing=%s group=%u index=%u)",
+				   param, now.pairing == Pairing::ById ? "id" : "rank", now.group, now.group_index);
+		}
+	}
 	rank_shift = twin - static_cast<ptrdiff_t>(rank);
 	const LoadedMatrix &before = matrices_previous[twin];
-	const u32 flags = now.pairing == Pairing::ById ? now.group_flags : 0xFFFFFFFF;
 	const bool position = _SHIFTR(flags, 3, 2) != G_EX_COMPONENT_SKIP;
 	const bool linear = _SHIFTR(flags, 5, 2) != G_EX_COMPONENT_SKIP;
 	const bool projective = _SHIFTR(flags, 11, 2) != G_EX_COMPONENT_SKIP;
