@@ -162,6 +162,12 @@ The game still ticks at its original **30 fps**. **Frame Rate 60** (the default)
 extra picture between ticks so motion looks like 60; **30** is the original rate, one picture
 per tick. Heavy scenes may drop the extra picture (overlay pass 2 at 0) instead of hitching.
 
+The camera/view matrix is interpolated together with the characters and NPCs (root position,
+rotation, and skeleton bones), so the 3D world (buildings, street, walls, props) and everything
+moving in it advance at 60 fps. The distant parallax background is drawn from texture coordinates
+baked at the game tick, so that one 2D layer can still step at 30 fps while the 3D scene pans
+smoothly.
+
 ## Backlog
 
 Planned work, in no particular order:
