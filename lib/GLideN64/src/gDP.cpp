@@ -165,6 +165,9 @@ void gDPSetCombine( u32 muxs0, u32 muxs1 )
 #endif
 }
 
+void RT64EX_OnColorImage();
+void RT64EX_OnScissor();
+
 void gDPSetColorImage( u32 format, u32 size, u32 width, u32 address )
 {
 	address = RSP_SegmentToPhysical( address );
@@ -184,6 +187,7 @@ void gDPSetColorImage( u32 format, u32 size, u32 width, u32 address )
 		gDP.colorImage.width,
 		gDP.colorImage.address );
 #endif
+	RT64EX_OnColorImage();
 }
 
 void gDPSetTextureImage(u32 format, u32 size, u32 width, u32 address)
@@ -795,6 +799,7 @@ void gDPSetScissor(u32 mode, s16 xh, s16 yh, s16 xl, s16 yl)
 		gDP.scissor.lrx,
 		gDP.scissor.lry );
 #endif
+	RT64EX_OnScissor();
 }
 
 // This performs the same thing action as gDPFillRectangle but explicitly specifying what to overwrite

@@ -116,6 +116,7 @@ void __nx_win_exit(void) {
     if (g_vsyncReady) {
         eventClose(&g_vsyncEvent);
         g_vsyncReady = false;
+        remove(VSYNC_MARKER);
     }
     nwindowClose(&g_defaultWin);
     viCloseLayer(&g_viLayer);

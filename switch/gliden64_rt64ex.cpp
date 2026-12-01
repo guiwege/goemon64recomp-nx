@@ -12,8 +12,17 @@
 //     on a second ProcessDList (halfway between the previous and current tick)
 //   - translates KSEG0 / 512 MiB RDRAM without the stock 8 MiB mask
 //
-// Encodings: rt64/include/rt64_extended_gbi.h (G_EX_COMMANDn). Widescreen
-// origin/scissor hunks stay out — Goemon already uses Expand + AspectRatio=2.
+// Encodings: rt64/include/rt64_extended_gbi.h (G_EX_COMMANDn).
+// AspectRatio force 16:9 widens the main color and depth textures by 4/3
+// (2× → 853×480, 3× → 1280×720) and presents that whole texture on the 16:9
+// screen. A camera whose viewport/scissor covers that width gets projection
+// X × 3/4 and a viewport and scissor × 4/3; everything else keeps its size
+// and shifts into the 4:3 center. Fill/texrect that cover the frame width,
+// alone or as same-height slices (Konami logo, split sky), stretch to the
+// wide buffer; partial rects stay in the 4:3 core. Before the title screen,
+// covering texrects on a 2D-only display list (Konami still, production-committee
+// mark) keep that 4:3 core so the photograph is not stretched; fills still
+// expand. gEX origin anchoring stays out.
 
 #include <algorithm>
 #include <atomic>
@@ -28,11 +37,13 @@
 #include "CRC.h"
 #include "Combiner.h"
 #include "Config.h"
+#include "DisplayWindow.h"
 #include "FrameBuffer.h"
 #include "GBI.h"
 #include "N64.h"
 #include "RSP.h"
 #include "Textures.h"
+#include "VI.h"
 #include "gDP.h"
 #include "gSP.h"
 #include "uCodes/F3D.h"
@@ -63,6 +74,688 @@ extern "C" void goemon64nx_log_texcache() {
 static void interp_note_matrix_group(u32 flags);
 static void interp_push_matrix_group(u32 id, u32 flags);
 static void interp_pop_matrix_group(u32 count, bool projection);
+
+// 16:9 is (16/9) / (4/3) = 4/3 wider than the VI image. Pixel density stays the
+// native-res scale, so the 4:3 core is not stretched; the extra columns are new.
+static bool wideMainBuffer(u32 n64Width, u32 size)
+{
+	return config.frameBufferEmulation.aspect == Config::a169
+		&& n64Width != 0
+		&& n64Width == VI.width
+		&& size >= G_IM_SIZ_16b;
+}
+
+// GL width of a main color/depth image. `pixels` is n64Width * scale, already
+// truncated the way FrameBuffer::_initFrameBufferTexture does it.
+static u32 widePixelWidth(u32 pixels, u32 n64Width, u32 size)
+{
+	if (!wideMainBuffer(n64Width, size) || pixels == 0)
+		return pixels;
+	return pixels * 4u / 3u;
+}
+
+bool RT64EX_WidenMainColorTexture(CachedTexture *_pTexture, u32 _n64Width, u32 _size)
+{
+	if (_pTexture == nullptr || _pTexture->width == 0)
+		return false;
+	const u32 wide = widePixelWidth(_pTexture->width, _n64Width, _size);
+	if (wide == _pTexture->width)
+		return false;
+	_pTexture->textureBytes = _pTexture->textureBytes / _pTexture->width * wide;
+	_pTexture->width = static_cast<u16>(wide);
+	return true;
+}
+
+void RT64EX_MatchColorTextureSize(CachedTexture *_pDst, const CachedTexture *_pSrc)
+{
+	if (_pDst == nullptr || _pSrc == nullptr || _pDst->width == 0 || _pSrc->width == 0)
+		return;
+	if (_pDst->width == _pSrc->width && _pDst->height == _pSrc->height)
+		return;
+	const u32 oldW = _pDst->width;
+	const u32 oldH = _pDst->height == 0 ? 1u : _pDst->height;
+	_pDst->textureBytes = _pDst->textureBytes / oldW * _pSrc->width;
+	if (_pDst->height != 0)
+		_pDst->textureBytes = _pDst->textureBytes / oldH * _pSrc->height;
+	_pDst->width = _pSrc->width;
+	_pDst->height = _pSrc->height;
+	_pDst->hdRatioS = _pSrc->hdRatioS;
+	_pDst->hdRatioT = _pSrc->hdRatioT;
+}
+
+u32 RT64EX_ScreenDepthPixelWidth(u32 _n64Width, u32 _nativeRes)
+{
+	// Same product as the color texture: integer nativeRes, then * 4/3.
+	const u32 pixels = _n64Width * _nativeRes;
+	return widePixelWidth(pixels, _n64Width, G_IM_SIZ_16b);
+}
+
+// scaleS/scaleT: horizontal (or vertical) pixel density over the GL texture size.
+// On a widened buffer, density is still the native-res scale, so a coordinate
+// that runs across the wide width lands on the whole texture.
+f32 RT64EX_FbTextureScale(f32 _pixelsPerN64, u32 _texturePixels)
+{
+	if (_texturePixels == 0)
+		return 0.0f;
+	return _pixelsPerN64 / static_cast<f32>(_texturePixels);
+}
+
+void RT64EX_WidePresent(const FrameBuffer *_pBuffer, const CachedTexture *_pTexture,
+			s32 _src[4], s32 _dst[4], s32 _hOffset, s32 _vOffset)
+{
+	if (_pBuffer == nullptr || _pTexture == nullptr || _src == nullptr || _dst == nullptr)
+		return;
+	if (config.frameBufferEmulation.aspect != Config::a169)
+		return;
+	if (_pBuffer->m_width != VI.width || _pBuffer->m_width == 0)
+		return;
+	const u32 core = static_cast<u32>(static_cast<f32>(_pBuffer->m_width) * _pBuffer->m_scale);
+	if (_pTexture->width <= core)
+		return;
+
+	_src[0] = 0;
+	_src[1] = 0;
+	_src[2] = static_cast<s32>(_pTexture->width);
+	_src[3] = static_cast<s32>(_pTexture->height);
+
+	// The port's 16:9 screen (1280×720). 3× matches 1:1; 2× scales 853×480
+	// up by the same factor on both axes.
+	const DisplayWindow &wnd = dwnd();
+	_dst[0] = _hOffset;
+	_dst[1] = _vOffset + static_cast<s32>(wnd.getHeightOffset());
+	_dst[2] = _hOffset + static_cast<s32>(wnd.getWidth());
+	_dst[3] = _vOffset + static_cast<s32>(wnd.getHeight() + wnd.getHeightOffset());
+}
+
+// RT64 useWideViewport, decided while the display list runs. The framebuffer
+// scissor is the main color image (0 .. width): Goemon's camera scissor is
+// opened to that by patches/anime.c, and the union of scissors on the main
+// buffer therefore spans it. No gEX viewport origin is decoded.
+namespace {
+
+constexpr f32 kWideExpand = 4.0f / 3.0f;
+constexpr f32 kWideProjScale = 3.0f / 4.0f;
+// N64 scissors are often one pixel short of the frame, and 10.2 coordinates
+// land on quarter pixels. The game's 8px camera border (312 vs 320) still fails.
+constexpr f32 kCoverSlop = 1.0f;
+
+struct RawViewportX {
+	bool set = false;
+	f32 xScale = 0;
+	f32 xTrans = 0;
+	f32 yScale = 0;
+	f32 yTrans = 0;
+};
+
+struct RawScissorX {
+	bool set = false;
+	f32 ulx = 0;
+	f32 uly = 0;
+	f32 lrx = 0;
+	f32 lry = 0;
+};
+
+RawViewportX g_rawViewport;
+RawScissorX g_rawScissor;
+bool g_wideProjection = false;
+// Last combined matrix before the 3/4, so a later viewport/scissor change can
+// put the scale on or take it off without rebuilding a gSPForceMatrix.
+bool g_haveUnscaled = false;
+f32 g_unscaledCombined[4][4] = {};
+
+struct SavedWideFrame {
+	RawViewportX viewport;
+	RawScissorX scissor;
+	bool wideProjection;
+	bool haveUnscaled;
+	f32 unscaled[4][4];
+};
+
+SavedWideFrame g_savedWide;
+
+void scaleXColumn(f32 m[4][4], f32 factor)
+{
+	m[0][0] *= factor;
+	m[1][0] *= factor;
+	m[2][0] *= factor;
+	m[3][0] *= factor;
+}
+
+// Combined is current only when CHANGED_MATRIX is clear. A dirty one is
+// rebuilt by the next _gSPCombineMatrices, which applies the 3/4 itself.
+void syncCombined()
+{
+	if ((gSP.changed & CHANGED_MATRIX) != 0 || !g_haveUnscaled)
+		return;
+	std::memcpy(gSP.matrix.combined, g_unscaledCombined, sizeof(g_unscaledCombined));
+	if (g_wideProjection)
+		scaleXColumn(gSP.matrix.combined, kWideProjScale);
+}
+
+bool wideColorImage()
+{
+	return wideMainBuffer(gDP.colorImage.width, gDP.colorImage.size);
+}
+
+f32 wideMargin(u32 width)
+{
+	return static_cast<f32>(width) * (kWideExpand - 1.0f) * 0.5f;
+}
+
+void viewportBox(const RawViewportX &vp, f32 &left, f32 &top, f32 &right, f32 &bottom)
+{
+	const f32 x0 = vp.xTrans - vp.xScale;
+	const f32 x1 = vp.xTrans + vp.xScale;
+	const f32 y0 = vp.yTrans - vp.yScale;
+	const f32 y1 = vp.yTrans + vp.yScale;
+	left = std::min(x0, x1);
+	right = std::max(x0, x1);
+	top = std::min(y0, y1);
+	bottom = std::max(y0, y1);
+}
+
+bool coversFrameWidth(f32 left, f32 right, f32 frameWidth)
+{
+	return left <= kCoverSlop && right + kCoverSlop >= frameWidth;
+}
+
+bool scissorCoversWidth(const RawScissorX &sc, f32 frameWidth)
+{
+	return coversFrameWidth(std::min(sc.ulx, sc.lrx), std::max(sc.ulx, sc.lrx), frameWidth);
+}
+
+bool useWideViewport(f32 frameWidth)
+{
+	if (!g_rawViewport.set || !g_rawScissor.set || frameWidth <= 0.0f)
+		return false;
+	f32 vl, vt, vr, vb;
+	viewportBox(g_rawViewport, vl, vt, vr, vb);
+	const f32 sl = std::min(g_rawScissor.ulx, g_rawScissor.lrx);
+	const f32 sr = std::max(g_rawScissor.ulx, g_rawScissor.lrx);
+	const f32 st = std::min(g_rawScissor.uly, g_rawScissor.lry);
+	const f32 sb = std::max(g_rawScissor.uly, g_rawScissor.lry);
+	const f32 il = std::max(vl, sl);
+	const f32 ir = std::min(vr, sr);
+	const f32 it = std::max(vt, st);
+	const f32 ib = std::min(vb, sb);
+	if (il >= ir || it >= ib)
+		return false;
+	return coversFrameWidth(il, ir, frameWidth) && (ir - il) > (ib - it);
+}
+
+s16 toFixed102(f32 pixels)
+{
+	const long rounded = std::lround(pixels * 4.0f);
+	if (rounded > 32767)
+		return 32767;
+	if (rounded < -32768)
+		return -32768;
+	return static_cast<s16>(rounded);
+}
+
+void applyViewport(bool wide, bool expand, f32 margin)
+{
+	if (!g_rawViewport.set)
+		return;
+	f32 scale = g_rawViewport.xScale;
+	f32 trans = g_rawViewport.xTrans;
+	if (wide && expand) {
+		scale *= kWideExpand;
+		trans *= kWideExpand;
+	} else if (wide)
+		trans += margin;
+	if (gSP.viewport.vscale[0] == scale && gSP.viewport.vtrans[0] == trans)
+		return;
+	gSP.viewport.vscale[0] = scale;
+	gSP.viewport.vtrans[0] = trans;
+	gSP.viewport.x = trans - scale;
+	gSP.viewport.width = std::fabs(scale) * 2.0f;
+	gSP.changed |= CHANGED_VIEWPORT;
+}
+
+void applyScissor(bool wide, f32 frameWidth, f32 margin)
+{
+	if (!g_rawScissor.set)
+		return;
+	f32 ulx = g_rawScissor.ulx;
+	f32 lrx = g_rawScissor.lrx;
+	if (wide) {
+		if (scissorCoversWidth(g_rawScissor, frameWidth)) {
+			ulx *= kWideExpand;
+			lrx *= kWideExpand;
+		} else {
+			ulx += margin;
+			lrx += margin;
+		}
+	}
+	if (gDP.scissor.ulx == ulx && gDP.scissor.lrx == lrx)
+		return;
+	gDP.scissor.ulx = ulx;
+	gDP.scissor.lrx = lrx;
+	gDP.scissor.xh = toFixed102(ulx);
+	gDP.scissor.xl = toFixed102(lrx);
+	gDP.changed |= CHANGED_SCISSOR | CHANGED_REJECT_BOX;
+}
+
+void reapplyWideFrame()
+{
+	const bool wide = wideColorImage();
+	const f32 frameWidth = wide ? static_cast<f32>(gDP.colorImage.width) : 0.0f;
+	const f32 margin = wide ? wideMargin(gDP.colorImage.width) : 0.0f;
+	const bool expand = wide && useWideViewport(frameWidth);
+	applyViewport(wide, expand, margin);
+	applyScissor(wide, frameWidth, margin);
+	if (expand == g_wideProjection)
+		return;
+	g_wideProjection = expand;
+	syncCombined();
+	if (!expand)
+		return;
+	static bool logged = false;
+	if (logged)
+		return;
+	logged = true;
+	nx_log("RT64EX wide camera: proj X * 3/4, viewport * 4/3, margin %.2f", margin);
+}
+
+// Same-height slices (logo tiles, wrapped sky) only cover the frame once the
+// rest of this scissor/projection/DL has been seen. Tile loads change TMEM
+// between slices, so the GL draw cannot wait; scan the remaining list instead.
+constexpr f32 kRectYSlop = 0.26f;
+constexpr u32 kRectScanLimit = 4096;
+constexpr u32 kExOpcode = 0x64;
+constexpr u32 kExOpMax = 0x35;
+constexpr u8 kExLen[kExOpMax] = {
+	1, 1, 3, 2, 2, 2, 2, 2, 3, 1, 1, 1, 2, 1, 1, 1,
+	1, 1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+	2, 2, 1, 1, 1,
+};
+
+struct RectSpan {
+	f32 uly = 0;
+	f32 lry = 0;
+	f32 left = 0;
+	f32 right = 0;
+	bool decided = false;
+	bool stretch = false;
+};
+
+std::vector<RectSpan> g_rectSpans;
+std::atomic<bool> g_titleStarted{false};
+bool g_dlSawTriangles = false;
+bool g_lookAheadSawTriangles = false;
+bool g_triangleScanDone = false;
+
+void flushWideRects()
+{
+	g_rectSpans.clear();
+}
+
+void resetWideDlState()
+{
+	flushWideRects();
+	g_dlSawTriangles = false;
+	g_lookAheadSawTriangles = false;
+	g_triangleScanDone = false;
+}
+
+bool sameRectHeight(f32 auly, f32 alry, f32 buly, f32 blry)
+{
+	return std::fabs(auly - buly) <= kRectYSlop && std::fabs(alry - blry) <= kRectYSlop;
+}
+
+bool gbiIs(u32 cmd, u32 opcode)
+{
+	return opcode <= 0xFFu && cmd == opcode;
+}
+
+bool gbiIsGeometryCmd(u32 cmd)
+{
+	return gbiIs(cmd, G_VTX) || gbiIs(cmd, G_TRI1) || gbiIs(cmd, G_TRI2) ||
+	       gbiIs(cmd, G_QUAD);
+}
+
+bool gbiIs3DLookAhead(u32 cmd)
+{
+	return gbiIsGeometryCmd(cmd) || gbiIs(cmd, G_CULLDL) || gbiIs(cmd, G_BRANCH_Z) ||
+	       gbiIs(cmd, G_BRANCH_W);
+}
+
+bool readGfx(u32 pc, u32 &w0, u32 &w1)
+{
+	if (!isRDRAMRangeValid(pc, 8))
+		return false;
+	w0 = *reinterpret_cast<u32 *>(&RDRAM[pc]);
+	w1 = *reinterpret_cast<u32 *>(&RDRAM[pc + 4]);
+	return true;
+}
+
+u32 texRectExtraBytes(u32 pc)
+{
+	u32 w0 = 0, w1 = 0;
+	if (!readGfx(pc + 8, w0, w1))
+		return 8;
+	const u32 cmd1 = _SHIFTR(w0, 24, 8);
+	u32 next0 = 0, next1 = 0;
+	const bool haveNext = readGfx(pc + 16, next0, next1);
+	const u32 cmd2 = haveNext ? _SHIFTR(next0, 24, 8) : 0;
+	if (gbiIs(cmd1, G_RDPHALF_1) && haveNext && gbiIs(cmd2, G_RDPHALF_2))
+		return 24;
+	if (cmd1 == 0xB3 || cmd1 == 0xF1)
+		return 16;
+	return 16;
+}
+
+void addRectSpan(f32 ulx, f32 uly, f32 lrx, f32 lry)
+{
+	const f32 left = std::min(ulx, lrx);
+	const f32 right = std::max(ulx, lrx);
+	for (RectSpan &span : g_rectSpans) {
+		if (!sameRectHeight(span.uly, span.lry, uly, lry))
+			continue;
+		span.left = std::min(span.left, left);
+		span.right = std::max(span.right, right);
+		return;
+	}
+	g_rectSpans.push_back({uly, lry, left, right, false, false});
+}
+
+u32 resolveLookAheadAddr(u32 segaddr)
+{
+	const u32 address = RSP_SegmentToPhysicalEx(segaddr);
+	if (!isRDRAMRangeValid(address, 8))
+		return 0xFFFFFFFF;
+	return address;
+}
+
+bool f3dex2Gbi()
+{
+	return G_MTX_PROJECTION == F3DEX2_MTX_PROJECTION;
+}
+
+bool mtxIsProjection(u32 w0)
+{
+	const u8 param = f3dex2Gbi() ? static_cast<u8>(_SHIFTR(w0, 0, 8) ^ G_MTX_PUSH)
+				     : static_cast<u8>(_SHIFTR(w0, 16, 8));
+	return (param & G_MTX_PROJECTION) != 0;
+}
+
+void noteLookAheadTexRect(u32 w0, u32 w1)
+{
+	f32 ulx = static_cast<f32>(_SHIFTR(w1, 12, 12)) * 0.25f;
+	f32 uly = static_cast<f32>(_SHIFTR(w1, 0, 12)) * 0.25f;
+	f32 lrx = static_cast<f32>(_SHIFTR(w0, 12, 12)) * 0.25f;
+	f32 lry = static_cast<f32>(_SHIFTR(w0, 0, 12)) * 0.25f;
+	if (gDP.otherMode.cycleType == G_CYC_COPY) {
+		lrx += 1.0f;
+		lry += 1.0f;
+	} else if (lry - uly < 1.0f)
+		lry = std::ceil(lry);
+	addRectSpan(ulx, uly, lrx, lry);
+}
+
+void noteLookAheadFillRect(u32 w0, u32 w1)
+{
+	f32 ulx = static_cast<f32>(_SHIFTR(w1, 14, 10));
+	f32 uly = static_cast<f32>(_SHIFTR(w1, 2, 10));
+	f32 lrx = static_cast<f32>(_SHIFTR(w0, 14, 10));
+	f32 lry = static_cast<f32>(_SHIFTR(w0, 2, 10));
+	if (gDP.otherMode.cycleType == G_CYC_FILL) {
+		lrx += 1.0f;
+		lry += 1.0f;
+	} else if (lry == uly)
+		lry += 1.0f;
+	addRectSpan(ulx, uly, lrx, lry);
+}
+
+void scanAheadRects()
+{
+	if (RSP.LLE)
+		return;
+	u32 stack[18];
+	u32 sp = 0;
+	for (u32 i = 0; i < RSP.PCi && sp < 18; i++)
+		stack[sp++] = RSP.PC[i];
+	u32 pc = RSP.PC[RSP.PCi];
+	for (u32 n = 0; n < kRectScanLimit; n++) {
+		u32 w0 = 0, w1 = 0;
+		if (!readGfx(pc, w0, w1))
+			return;
+		const u32 cmd = _SHIFTR(w0, 24, 8);
+		if (cmd == G_TEXRECT || cmd == G_TEXRECTFLIP) {
+			noteLookAheadTexRect(w0, w1);
+			pc += texRectExtraBytes(pc);
+			continue;
+		}
+		if (cmd == G_FILLRECT) {
+			noteLookAheadFillRect(w0, w1);
+			pc += 8;
+			continue;
+		}
+		if (cmd == G_SETSCISSOR || cmd == G_SETCIMG)
+			return;
+		if (gbiIs(cmd, G_MTX) && mtxIsProjection(w0))
+			return;
+		// Viewport, force-matrix and lights: extra Gfx words, or a new projection.
+		if (gbiIs(cmd, G_MOVEMEM))
+			return;
+		if (gbiIs3DLookAhead(cmd)) {
+			g_lookAheadSawTriangles = true;
+			return;
+		}
+		if (gbiIs(cmd, G_DL)) {
+			const u32 addr = resolveLookAheadAddr(w1);
+			if (addr == 0xFFFFFFFF)
+				return;
+			if (_SHIFTR(w0, 16, 8) == G_DL_NOPUSH)
+				pc = addr;
+			else if (sp < 18) {
+				stack[sp++] = pc + 8;
+				pc = addr;
+			} else
+				return;
+			continue;
+		}
+		if (gbiIs(cmd, G_ENDDL)) {
+			if (sp == 0)
+				return;
+			pc = stack[--sp];
+			continue;
+		}
+		if (cmd == kExOpcode) {
+			const u32 op = _SHIFTR(w0, 0, 24);
+			pc += 8u * (op < kExOpMax ? kExLen[op] : 1u);
+			continue;
+		}
+		pc += 8;
+	}
+}
+
+// True if this display list still has 3D, or the walk could not finish. Only
+// a complete walk with no geometry means a 2D still (intro photographs).
+bool scanAheadHasTriangles()
+{
+	if (RSP.LLE)
+		return true;
+	u32 stack[18];
+	u32 sp = 0;
+	for (u32 i = 0; i < RSP.PCi && sp < 18; i++)
+		stack[sp++] = RSP.PC[i];
+	u32 pc = RSP.PC[RSP.PCi];
+	for (u32 n = 0; n < kRectScanLimit; n++) {
+		u32 w0 = 0, w1 = 0;
+		if (!readGfx(pc, w0, w1))
+			return true;
+		const u32 cmd = _SHIFTR(w0, 24, 8);
+		if (gbiIs3DLookAhead(cmd))
+			return true;
+		if (cmd == G_TEXRECT || cmd == G_TEXRECTFLIP) {
+			pc += texRectExtraBytes(pc);
+			continue;
+		}
+		if (gbiIs(cmd, G_DL)) {
+			const u32 addr = resolveLookAheadAddr(w1);
+			if (addr == 0xFFFFFFFF)
+				return true;
+			if (_SHIFTR(w0, 16, 8) == G_DL_NOPUSH)
+				pc = addr;
+			else if (sp < 18) {
+				stack[sp++] = pc + 8;
+				pc = addr;
+			} else
+				return true;
+			continue;
+		}
+		if (gbiIs(cmd, G_ENDDL)) {
+			if (sp == 0)
+				return false;
+			pc = stack[--sp];
+			continue;
+		}
+		if (cmd == kExOpcode) {
+			const u32 op = _SHIFTR(w0, 0, 24);
+			pc += 8u * (op < kExOpMax ? kExLen[op] : 1u);
+			continue;
+		}
+		pc += 8;
+	}
+	return true;
+}
+
+bool dlHas3D()
+{
+	if (g_dlSawTriangles || g_lookAheadSawTriangles)
+		return true;
+	if (!g_triangleScanDone) {
+		g_triangleScanDone = true;
+		g_lookAheadSawTriangles = scanAheadHasTriangles();
+	}
+	return g_lookAheadSawTriangles;
+}
+
+void decideRectSpans(f32 frameWidth)
+{
+	scanAheadRects();
+	for (RectSpan &span : g_rectSpans) {
+		if (span.decided)
+			continue;
+		span.stretch = coversFrameWidth(span.left, span.right, frameWidth);
+		span.decided = true;
+	}
+}
+
+RectSpan *findRectSpan(f32 uly, f32 lry)
+{
+	for (RectSpan &span : g_rectSpans) {
+		if (sameRectHeight(span.uly, span.lry, uly, lry))
+			return &span;
+	}
+	return nullptr;
+}
+
+void adjustWideRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry, bool textured)
+{
+	if (!wideColorImage())
+		return;
+	const f32 frameWidth = static_cast<f32>(gDP.colorImage.width);
+	if (frameWidth <= 0.0f)
+		return;
+	const bool stillTex = textured && !g_titleStarted.load(std::memory_order_acquire) &&
+			      !dlHas3D();
+	addRectSpan(ulx, uly, lrx, lry);
+	RectSpan *span = findRectSpan(uly, lry);
+	if (span == nullptr)
+		return;
+	if (!span->decided) {
+		if (coversFrameWidth(std::min(ulx, lrx), std::max(ulx, lrx), frameWidth) &&
+		    !stillTex) {
+			span->stretch = true;
+			span->decided = true;
+		} else {
+			decideRectSpans(frameWidth);
+			span = findRectSpan(uly, lry);
+			if (span == nullptr)
+				return;
+		}
+	}
+	if (span->stretch && !stillTex) {
+		ulx *= kWideExpand;
+		lrx *= kWideExpand;
+		static bool loggedStretch = false;
+		if (!loggedStretch) {
+			loggedStretch = true;
+			nx_log("RT64EX wide rect: stretch X * 4/3 (full-width / same-height slices)");
+		}
+	} else {
+		ulx += wideMargin(gDP.colorImage.width);
+		lrx += wideMargin(gDP.colorImage.width);
+		static bool loggedStill = false;
+		if (stillTex && !loggedStill) {
+			loggedStill = true;
+			nx_log("RT64EX intro still: texrect stays 4:3 (no stretch)");
+		}
+	}
+}
+
+} // namespace
+
+void RT64EX_OnViewport()
+{
+	flushWideRects();
+	g_rawViewport.set = true;
+	g_rawViewport.xScale = gSP.viewport.vscale[0];
+	g_rawViewport.xTrans = gSP.viewport.vtrans[0];
+	g_rawViewport.yScale = gSP.viewport.vscale[1];
+	g_rawViewport.yTrans = gSP.viewport.vtrans[1];
+	reapplyWideFrame();
+}
+
+void RT64EX_OnScissor()
+{
+	flushWideRects();
+	// gDP.scissor is still the value the command just wrote.
+	g_rawScissor.set = true;
+	g_rawScissor.ulx = gDP.scissor.ulx;
+	g_rawScissor.uly = gDP.scissor.uly;
+	g_rawScissor.lrx = gDP.scissor.lrx;
+	g_rawScissor.lry = gDP.scissor.lry;
+	reapplyWideFrame();
+}
+
+void RT64EX_OnColorImage()
+{
+	flushWideRects();
+	reapplyWideFrame();
+}
+
+void RT64EX_OnProcessDList()
+{
+	resetWideDlState();
+}
+
+extern "C" void RT64EX_NotifyTitleScreen()
+{
+	if (g_titleStarted.exchange(true, std::memory_order_acq_rel))
+		return;
+	nx_log("RT64EX title screen: intro still 4:3 lock ends");
+}
+
+void RT64EX_AdjustRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry, bool textured)
+{
+	adjustWideRect(ulx, lrx, uly, lry, textured);
+}
+
+void RT64EX_AdjustCombinedProjection(f32 combined[4][4])
+{
+	if (combined == nullptr)
+		return;
+	std::memcpy(g_unscaledCombined, combined, sizeof(g_unscaledCombined));
+	g_haveUnscaled = true;
+	if (!g_wideProjection)
+		return;
+	scaleXColumn(combined, kWideProjScale);
+}
 
 namespace {
 
@@ -752,6 +1445,11 @@ static void interp_note_matrix_group(u32 flags) {
 }
 
 void RT64EX_OnCommand(u32 w0, u32 w1) {
+	const u32 cmd = _SHIFTR(w0, 24, 8);
+	if ((gbiIs(cmd, G_ENDDL) && RSP.PCi == 0) || gbiIsGeometryCmd(cmd))
+		flushWideRects();
+	if (gbiIsGeometryCmd(cmd))
+		g_dlSawTriangles = true;
 	++g_dlCommandCount;
 	// 512 MiB RDRAM makes a missed G_ENDDL scan the whole mapping. Stop it.
 	if (g_dlCommandCount >= 250000u) {
@@ -804,6 +1502,8 @@ void RT64EX_OnVertices(u32 address, u32 size) {
 }
 
 void RT64EX_OnMatrix(u32 address, u8 param, f32 mtx[4][4]) {
+	if (param & G_MTX_PROJECTION)
+		flushWideRects();
 	if (!substituting) {
 		LoadedMatrix loaded{address, param, {}};
 		memcpy(loaded.m, mtx, sizeof(loaded.m));
@@ -888,8 +1588,10 @@ extern "C" u32 goemon64nx_take_dl_command_count() {
 }
 
 extern "C" void goemon64nx_interp_frame_begin() {
-	if (!matrices_current.empty())
+	flushWideRects();
+	if (!matrices_current.empty()) {
 		std::swap(matrices_previous, matrices_current);
+	}
 	matrices_current.clear();
 	vertices_current.clear();
 	first_pass_decisions.clear();
@@ -1021,6 +1723,11 @@ extern "C" void goemon64nx_rt64ex_save_state() {
 	first_pass_gdp = gDP;
 	memcpy(first_pass_tmem, TMEM, sizeof(first_pass_tmem));
 	first_pass_extended_rdram = g_rt64ExtendedRDRAM;
+	g_savedWide.viewport = g_rawViewport;
+	g_savedWide.scissor = g_rawScissor;
+	g_savedWide.wideProjection = g_wideProjection;
+	g_savedWide.haveUnscaled = g_haveUnscaled;
+	std::memcpy(g_savedWide.unscaled, g_unscaledCombined, sizeof(g_unscaledCombined));
 }
 
 extern "C" void goemon64nx_rt64ex_restore_state() {
@@ -1035,8 +1742,15 @@ extern "C" void goemon64nx_rt64ex_restore_state() {
 	memcpy(TMEM, first_pass_tmem, sizeof(first_pass_tmem));
 	gSP.changed = gsp_changed | CHANGED_VIEWPORT | CHANGED_MATRIX | CHANGED_TEXTURE | CHANGED_GEOMETRYMODE |
 				  CHANGED_FOGPOSITION | CHANGED_LIGHT | CHANGED_LOOKAT | CHANGED_TEXTURESCALE;
-	gDP.changed = gdp_changed | CHANGED_RENDERMODE | CHANGED_CYCLETYPE | CHANGED_SCISSOR | CHANGED_TMEM |
+	gDP.changed = gdp_changed | CHANGED_RENDERMODE | CHANGED_CYCLETYPE | CHANGED_SCISSOR |
+				  CHANGED_REJECT_BOX | CHANGED_TMEM |
 				  CHANGED_TILE | CHANGED_COMBINE | CHANGED_ALPHACOMPARE | CHANGED_FOGCOLOR | CHANGED_BLENDCOLOR;
 	g_rt64ExtendedRDRAM = first_pass_extended_rdram;
+	g_rawViewport = g_savedWide.viewport;
+	g_rawScissor = g_savedWide.scissor;
+	g_wideProjection = g_savedWide.wideProjection;
+	g_haveUnscaled = g_savedWide.haveUnscaled;
+	std::memcpy(g_unscaledCombined, g_savedWide.unscaled, sizeof(g_unscaledCombined));
+	flushWideRects();
 }
 

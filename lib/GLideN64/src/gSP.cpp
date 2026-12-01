@@ -52,10 +52,15 @@ void gSPFlushTriangles()
 	}
 }
 
+void RT64EX_AdjustCombinedProjection(f32 combined[4][4]);
+void RT64EX_OnViewport();
+
 static
 void _gSPCombineMatrices()
 {
 	MultMatrix(gSP.matrix.projection, gSP.matrix.modelView[gSP.matrix.modelViewi], gSP.matrix.combined);
+	// 16:9 camera: scale clip X once. The stored projection stays the game's.
+	RT64EX_AdjustCombinedProjection(gSP.matrix.combined);
 	gSP.changed &= ~CHANGED_MATRIX;
 }
 
@@ -295,6 +300,8 @@ void gSPViewport( u32 v )
 	DebugMsg(DEBUG_NORMAL, "gSPViewport scale(%02f, %02f, %02f), trans(%02f, %02f, %02f)\n",
 		gSP.viewport.vscale[0], gSP.viewport.vscale[1], gSP.viewport.vscale[2],
 		gSP.viewport.vtrans[0], gSP.viewport.vtrans[1], gSP.viewport.vtrans[2]);
+
+	RT64EX_OnViewport();
 }
 
 void gSPForceMatrix( u32 mptr )
@@ -307,6 +314,7 @@ void gSPForceMatrix( u32 mptr )
 		return;
 	}
 
+	RT64EX_AdjustCombinedProjection(gSP.matrix.combined);
 	gSP.changed &= ~CHANGED_MATRIX;
 
 	DebugMsg(DEBUG_NORMAL, "gSPForceMatrix( 0x%08X );\n", mptr);

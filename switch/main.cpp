@@ -432,11 +432,17 @@ int main(int argc, char **argv) {
         throw;
     }
     goemon64nx_perf_stop();
+    nx_debug_checkpoint("perf_stop");
 
     if (goemon64nx_window != nullptr) {
         SDL_DestroyWindow(goemon64nx_window);
         goemon64nx_window = nullptr;
     }
+    nx_debug_checkpoint("SDL_DestroyWindow");
     SDL_Quit();
+    nx_debug_checkpoint("SDL_Quit");
+    goemon64nx::platform_exit();
+    nx_log("main returning");
+    nx_debug_checkpoint("main returning");
     return EXIT_SUCCESS;
 }

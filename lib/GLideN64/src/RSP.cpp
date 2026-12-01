@@ -122,6 +122,7 @@ void RSP_ProcessDList()
 		RSP.infloop = false;
 		RSP.halt = false;
 	} else {
+		RT64EX_OnProcessDList();
 		if (*REG.VI_ORIGIN != VI.lastOrigin) {
 			VI_UpdateSize();
 			dwnd().updateScale();

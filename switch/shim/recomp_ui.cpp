@@ -9,7 +9,7 @@
 namespace recompui {
 
 void get_window_size(int &width, int &height) {
-    // Expand (recomp_get_target_aspect_ratio) uses width/height. The NWindow is
+    // recomp_get_window_resolution reports this size. The NWindow is
     // 1280×720; follow the SDL window when it reports a real size.
     width = 1280;
     height = 720;

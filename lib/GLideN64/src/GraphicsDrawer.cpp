@@ -1187,6 +1187,10 @@ void GraphicsDrawer::drawRect(int _ulx, int _uly, int _lrx, int _lry)
 		}
 	}
 
+	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, false);
+	m_rect[2].x = m_rect[0].x;
+	m_rect[3].x = m_rect[1].x;
+
 	Context::DrawRectParameters rectParams;
 	rectParams.mode = drawmode::TRIANGLE_STRIP;
 	rectParams.texrect = false;
@@ -1527,6 +1531,10 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 			m_rect[i].x += offsetx;
 		}
 	}
+
+	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, true);
+	m_rect[2].x = m_rect[0].x;
+	m_rect[3].x = m_rect[1].x;
 
 	m_rect[0].bc0 = 0.0f;
 	m_rect[0].bc1 = 0.0f;

@@ -7,16 +7,28 @@
 #   Texture cache cap 8000 (matches __nx_nv_transfermem_size = 32 MiB)
 #   atomicops.h: POSIX semaphore under __SWITCH__
 #   GBI.cpp: RT64EX_Init after F3DEX (Goemon) and F3DEX2
-#   RSP.cpp: RT64EX_OnCommand in the DL loop
+#   RSP.cpp: RT64EX_OnProcessDList at each new DL; RT64EX_OnCommand in the loop
 #   RSP.h: RSP_SegmentToPhysicalEx (512 MiB RDRAM, no 8 MiB mask);
-#          RT64EX_OnMatrix / OnVertices / OnDecision / SkipKnownMaxY
+#          RT64EX_OnMatrix / OnVertices / OnDecision / SkipKnownMaxY /
+#          RT64EX_OnProcessDList / RT64EX_AdjustRect (fill vs texrect)
 #   F3D.cpp + F3DEX2.cpp: unmasked gSPSegment (Goemon uses F3DEX / F3D_MoveWord)
-#   gSP.cpp: RT64EX_OnMatrix / OnVertices / OnDecision (cull / branch-Z)
+#   gSP.cpp: RT64EX_OnMatrix / OnVertices / OnDecision (cull / branch-Z);
+#            16:9 scales the combined projection's X column by 3/4 once
+#            (gSPForceMatrix too). gSPViewport calls RT64EX_OnViewport.
 #            gSPSegment is unmasked in F3D/F3DEX2; masking is in
 #            RSP_SegmentToPhysicalEx (switch/gliden64_rt64ex.cpp)
+#   gDP.cpp: gDPSetColorImage / gDPSetScissor call RT64EX_OnColorImage /
+#            RT64EX_OnScissor. A covering camera opens the scissor by 4/3;
+#            a partial one shifts into the 4:3 center.
 #   FrameBuffer.cpp/.h: interpCopy + two extra FBOs per color buffer
+#   FrameBuffer.cpp / DepthBuffer.cpp: main color and depth textures are 4/3
+#            wider when AspectRatio is force 16:9 (2× 853×480, 3× 1280×720).
+#            Present blits that whole texture. Hooks call RT64EX_* in
+#            switch/gliden64_rt64ex.cpp; auxiliary buffers keep today's uniform scale.
 #   GraphicsDrawer.cpp/.h: _maxYKnown so pass 2 does not CPU-walk every
-#            triangle just to measure buffer height
+#            triangle just to measure buffer height. drawRect / drawTexturedRect
+#            call RT64EX_AdjustRect (stretch full-width and same-height slices,
+#            center the rest; intro 2D still texrects stay 4:3) after UVs.
 #
 # gEX* ENABLE / SETREFRESHRATE / MATRIXGROUP / POPMATRIXGROUP and the
 # interpolator live in switch/gliden64_rt64ex.cpp, not in this patch.
@@ -26,12 +38,13 @@
 #   _updateBackground: address-keyed CRC for those sheets
 #   TextureCache hits/misses accessors (nxlink texcache lines)
 #
-# Excluded (DK64 16:9 HUD / harness — not interpolation):
-#   Combiner GLSL origin/scissor/adjust-rect, gDP scissor flags,
-#   GraphicsDrawer RT64EX_ShouldAdjustRect / updateScissor wide
+# Excluded (DK64 16:9 HUD origin anchoring — not this port):
+#   Combiner GLSL origin, gEXSetScissor / gEXViewport decoders,
+#   GraphicsDrawer RT64EX_ShouldAdjustRect (origin-based HUD). Full-width
+#   and sliced rects use RT64EX_AdjustRect instead.
 #
 diff --git a/src/Combiner.cpp b/src/Combiner.cpp
-index c7858372..0e13c338 100644
+index c785837..0e13c33 100644
 --- a/src/Combiner.cpp
 +++ b/src/Combiner.cpp
 @@ -413,6 +413,14 @@ void CombinerInfo::setPolygonMode(DrawingState _drawingState)
@@ -50,7 +63,7 @@ index c7858372..0e13c338 100644
  {
  	if (m_shadersLoaded >= m_combiners.size())
 diff --git a/src/Combiner.h b/src/Combiner.h
-index bc69b8e7..83d357e9 100644
+index bc69b8e..83d357e 100644
 --- a/src/Combiner.h
 +++ b/src/Combiner.h
 @@ -148,6 +148,8 @@ public:
@@ -62,11 +75,55 @@ index bc69b8e7..83d357e9 100644
  
  private:
  	CombinerInfo()
+diff --git a/src/DepthBuffer.cpp b/src/DepthBuffer.cpp
+index 05cc8fe..8027f4c 100644
+--- a/src/DepthBuffer.cpp
++++ b/src/DepthBuffer.cpp
+@@ -16,6 +16,8 @@
+ 
+ using namespace graphics;
+ 
++u32 RT64EX_ScreenDepthPixelWidth(u32 _n64Width, u32 _nativeRes);
++
+ DepthBuffer::DepthBuffer()
+ {
+ 	m_copyFBO = gfxContext.createFramebuffer();
+@@ -119,7 +121,7 @@ void DepthBuffer::_initDepthBufferTexture(const FrameBuffer * _pBuffer, CachedTe
+ 			_pTexture->width = static_cast<u16>(dwnd().getWidth());
+ 			_pTexture->height = static_cast<u16>(static_cast<u32>(static_cast<f32>(maxHeight) * dwnd().getScaleX()));
+ 		} else {
+-			_pTexture->width = static_cast<u16>(VI.width * config.frameBufferEmulation.nativeResFactor);
++			_pTexture->width = static_cast<u16>(RT64EX_ScreenDepthPixelWidth(VI.width, config.frameBufferEmulation.nativeResFactor));
+ 			_pTexture->height = static_cast<u16>(maxHeight * config.frameBufferEmulation.nativeResFactor);
+ 		}
+ 		_pTexture->address = gDP.depthImageAddress;
+@@ -174,7 +176,7 @@ void DepthBuffer::_initDepthBufferRenderbuffer(FrameBuffer * _pBuffer)
+ 			m_depthRenderbufferWidth = dwnd().getWidth();
+ 			height = static_cast<u32>(static_cast<f32>(VI_GetMaxBufferHeight(static_cast<u16>(VI.width))) * dwnd().getScaleX());
+ 		} else {
+-			m_depthRenderbufferWidth = VI.width * config.frameBufferEmulation.nativeResFactor;
++			m_depthRenderbufferWidth = RT64EX_ScreenDepthPixelWidth(VI.width, config.frameBufferEmulation.nativeResFactor);
+ 			height = VI_GetMaxBufferHeight(static_cast<u16>(VI.width)) * config.frameBufferEmulation.nativeResFactor;
+ 		}
+ 	}
 diff --git a/src/FrameBuffer.cpp b/src/FrameBuffer.cpp
-index 9d6ba51..1cf19b3 100644
+index 9d6ba51..22755b1 100644
 --- a/src/FrameBuffer.cpp
 +++ b/src/FrameBuffer.cpp
-@@ -52,6 +52,11 @@ FrameBuffer::~FrameBuffer()
+@@ -31,6 +31,12 @@
+ using namespace std;
+ using namespace graphics;
+ 
++bool RT64EX_WidenMainColorTexture(CachedTexture *_pTexture, u32 _n64Width, u32 _size);
++void RT64EX_MatchColorTextureSize(CachedTexture *_pDst, const CachedTexture *_pSrc);
++f32 RT64EX_FbTextureScale(f32 _pixelsPerN64, u32 _texturePixels);
++void RT64EX_WidePresent(const FrameBuffer *_pBuffer, const CachedTexture *_pTexture,
++			s32 _src[4], s32 _dst[4], s32 _hOffset, s32 _vOffset);
++
+ FrameBuffer::FrameBuffer()
+ 	: m_copyFBO(ObjectHandle::defaultFramebuffer)
+ 	, m_ColorBufferFBO(0)
+@@ -52,6 +58,11 @@ FrameBuffer::~FrameBuffer()
  	gfxContext.deleteFramebuffer(m_SubFBO);
  	if (m_copyFBO != ObjectHandle::defaultFramebuffer)
  		gfxContext.deleteFramebuffer(m_copyFBO);
@@ -78,7 +135,43 @@ index 9d6ba51..1cf19b3 100644
  
  	textureCache().removeFrameBufferTexture(m_pTexture);
  	textureCache().removeFrameBufferTexture(m_pDepthTexture);
-@@ -436,6 +441,35 @@ void FrameBuffer::_initCopyTexture()
+@@ -169,6 +180,7 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
+ 
+ 	const u16 maxHeight = VI_GetMaxBufferHeight(_width);
+ 	_initTexture(_width, maxHeight, _format, _size, m_pTexture);
++	const bool wide = RT64EX_WidenMainColorTexture(m_pTexture, _width, _size);
+ 
+ 	if (config.video.multisampling != 0) {
+ 		_setAndAttachTexture(m_FBO, m_pTexture, 0, true);
+@@ -176,6 +188,7 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
+ 
+ 		m_pResolveTexture = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
+ 		_initTexture(_width, maxHeight, _format, _size, m_pResolveTexture);
++		RT64EX_WidenMainColorTexture(m_pResolveTexture, _width, _size);
+ 		m_resolveFBO = gfxContext.createFramebuffer();
+ 		_setAndAttachTexture(m_resolveFBO, m_pResolveTexture, 0, false);
+ 		assert(!gfxContext.isFramebufferError());
+@@ -184,7 +197,12 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
+ 	} else
+ 		_setAndAttachTexture(m_FBO, m_pTexture, 0, false);
+ 
+-//	gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
++	// Columns past the 4:3 image are outside the game's clear. Start them black
++	// so the present does not show undefined texture memory.
++	if (wide) {
++		gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, m_FBO);
++		gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
++	}
+ }
+ 
+ void FrameBuffer::updateEndAddress()
+@@ -431,11 +449,42 @@ void FrameBuffer::_initCopyTexture()
+ 		textureTarget::TEXTURE_2D_MULTISAMPLE : textureTarget::TEXTURE_2D);
+ 	_initTexture(static_cast<u16>(m_width), VI_GetMaxBufferHeight(static_cast<u16>(m_width)),
+ 				 m_pTexture->format, m_pTexture->size, m_pFrameBufferCopyTexture);
++	RT64EX_MatchColorTextureSize(m_pFrameBufferCopyTexture, m_pTexture);
+ 	_setAndAttachTexture(m_copyFBO, m_pFrameBufferCopyTexture, 0, config.video.multisampling != 0);
+ 	if (config.video.multisampling != 0)
  		m_pFrameBufferCopyTexture->frameBufferTexture = CachedTexture::fbMultiSample;
  }
  
@@ -89,6 +182,7 @@ index 9d6ba51..1cf19b3 100644
 +		m_pInterpTexture[_slot] = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
 +		_initTexture(static_cast<u16>(m_width), VI_GetMaxBufferHeight(static_cast<u16>(m_width)),
 +					 m_pTexture->format, m_pTexture->size, m_pInterpTexture[_slot]);
++		RT64EX_MatchColorTextureSize(m_pInterpTexture[_slot], m_pTexture);
 +		_setAndAttachTexture(m_interpFBO[_slot], m_pInterpTexture[_slot], 0, false);
 +	}
 +
@@ -114,6 +208,37 @@ index 9d6ba51..1cf19b3 100644
  CachedTexture * FrameBuffer::_copyFrameBufferTexture()
  {
  	if (m_copied)
+@@ -497,8 +546,8 @@ CachedTexture * FrameBuffer::getTexture(u32 _t)
+ 	if (!getDepthTexture && (gSP.textureTile[_t]->clamps == 0 || gSP.textureTile[_t]->clampt == 0))
+ 		pTexture = _getSubTexture(_t);
+ 
+-	pTexture->scaleS = m_scale / static_cast<f32>(pTexture->width);
+-	pTexture->scaleT = m_scale / static_cast<f32>(pTexture->height);
++	pTexture->scaleS = RT64EX_FbTextureScale(m_scale, pTexture->width);
++	pTexture->scaleT = RT64EX_FbTextureScale(m_scale, pTexture->height);
+ 
+ 	pTexture->shiftScaleS = calcShiftScaleS(*gSP.textureTile[_t]);
+ 	pTexture->shiftScaleT = calcShiftScaleT(*gSP.textureTile[_t]);
+@@ -517,8 +566,8 @@ CachedTexture * FrameBuffer::getTextureBG()
+ 			pTexture = _copyFrameBufferTexture();
+ 	}
+ 
+-	pTexture->scaleS = m_scale / static_cast<f32>(pTexture->width);
+-	pTexture->scaleT = m_scale / static_cast<f32>(pTexture->height);
++	pTexture->scaleS = RT64EX_FbTextureScale(m_scale, pTexture->width);
++	pTexture->scaleT = RT64EX_FbTextureScale(m_scale, pTexture->height);
+ 
+ 	pTexture->shiftScaleS = 1.0f;
+ 	pTexture->shiftScaleT = 1.0f;
+@@ -1594,6 +1643,8 @@ void FrameBufferList::renderBuffer()
+ 		readBuffer = pFilteredBuffer->m_FBO;
+ 	}
+ 
++	RT64EX_WidePresent(pFilteredBuffer, pBufferTexture, srcCoord, dstCoord, hOffset, vOffset);
++
+ 	m_overscan.activate();
+ 	gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
+ #if defined(OS_WINDOWS)
 diff --git a/src/FrameBuffer.h b/src/FrameBuffer.h
 index 6e06dae..ce597d9 100644
 --- a/src/FrameBuffer.h
@@ -132,7 +257,7 @@ index 6e06dae..ce597d9 100644
  
  private:
 diff --git a/src/GBI.cpp b/src/GBI.cpp
-index 04236122..2a2f264f 100644
+index 0423612..2a2f264 100644
 --- a/src/GBI.cpp
 +++ b/src/GBI.cpp
 @@ -8,6 +8,8 @@
@@ -159,7 +284,7 @@ index 04236122..2a2f264f 100644
  				gSP.clipRatio = 2U;
  			break;
 diff --git a/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h b/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h
-index ff828ca8..513c31d1 100644
+index ff828ca..513c31d 100644
 --- a/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h
 +++ b/src/Graphics/OpenGLContext/ThreadedOpenGl/atomicops.h
 @@ -349,7 +349,7 @@ extern "C" {
@@ -222,6 +347,30 @@ index 9f7796f..82c5611 100644
  		}
  		frameBufferList().setBufferChanged(maxY);
  		if (config.frameBufferEmulation.copyDepthToRDRAM == Config::cdSoftwareRender &&
+@@ -1177,7 +1190,11 @@ void GraphicsDrawer::drawRect(int _ulx, int _uly, int _lrx, int _lry)
+ 			m_rect[i].x += offsetx;
+ 		}
+ 	}
+ 
++	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, false);
++	m_rect[2].x = m_rect[0].x;
++	m_rect[3].x = m_rect[1].x;
++
+ 	Context::DrawRectParameters rectParams;
+ 	rectParams.mode = drawmode::TRIANGLE_STRIP;
+ 	rectParams.texrect = false;
+@@ -1517,7 +1535,11 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
+ 			m_rect[i].x += offsetx;
+ 		}
+ 	}
+ 
++	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, true);
++	m_rect[2].x = m_rect[0].x;
++	m_rect[3].x = m_rect[1].x;
++
+ 	m_rect[0].bc0 = 0.0f;
+ 	m_rect[0].bc1 = 0.0f;
+ 	m_rect[1].bc0 = 0.0f;
 diff --git a/src/GraphicsDrawer.h b/src/GraphicsDrawer.h
 index 6da9424..4b3cb8e 100644
 --- a/src/GraphicsDrawer.h
@@ -235,7 +384,7 @@ index 6da9424..4b3cb8e 100644
  
  	void _drawOSD(const char *_pText, float _x, float & _y);
 diff --git a/src/RSP.cpp b/src/RSP.cpp
-index b66c782c..b159fcc6 100644
+index b66c782..b159fcc 100644
 --- a/src/RSP.cpp
 +++ b/src/RSP.cpp
 @@ -56,6 +56,7 @@ void _ProcessDList()
@@ -246,11 +395,20 @@ index b66c782c..b159fcc6 100644
  		GBI.cmd[RSP.cmd](RSP.w0, RSP.w1);
  		RSP_CheckDLCounter();
  	}
+@@ -121,6 +122,7 @@ void RSP_ProcessDList()
+ 		RSP.infloop = false;
+ 		RSP.halt = false;
+ 	} else {
++		RT64EX_OnProcessDList();
+ 		if (*REG.VI_ORIGIN != VI.lastOrigin) {
+ 			VI_UpdateSize();
+ 			dwnd().updateScale();
+ 		}
 diff --git a/src/RSP.h b/src/RSP.h
-index bf3ba27e..cf3d805 100644
+index bf3ba27..cf3d805 100644
 --- a/src/RSP.h
 +++ b/src/RSP.h
-@@ -22,7 +22,17 @@ extern RSPInfo RSP;
+@@ -22,7 +22,19 @@ extern RSPInfo RSP;
  extern u32 DepthClearColor;
  extern u32 rectDepthBufferCopyFrame;
  
@@ -262,6 +420,8 @@ index bf3ba27e..cf3d805 100644
 +void RT64EX_OnMatrix(u32 address, u8 param, f32 mtx[4][4]);
 +void RT64EX_OnVertices(u32 address, u32 size);
 +void RT64EX_OnCommand(u32 w0, u32 w1);
++void RT64EX_OnProcessDList();
++void RT64EX_AdjustRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry, bool textured);
 +// A culling or branch decision taken on transformed vertices (G_CULLDL, G_BRANCH_Z/W).
 +bool RT64EX_OnDecision(bool taken);
 +// Skip the CPU triangle walk that only measures buffer height once the main FB is full (GraphicsDrawer.cpp).
@@ -270,7 +430,7 @@ index bf3ba27e..cf3d805 100644
  void RSP_Init();
  void RSP_ProcessDList();
 diff --git a/src/Textures.cpp b/src/Textures.cpp
-index 847289ab..bdd249d4 100644
+index 847289a..bdd249d 100644
 --- a/src/Textures.cpp
 +++ b/src/Textures.cpp
 @@ -804,7 +804,8 @@ void TextureCache::_checkHdTexLimit()
@@ -325,7 +485,7 @@ index 847289ab..bdd249d4 100644
  	case TEXTUREMODE_BGIMAGE:
  		_updateBackground();
 diff --git a/src/Textures.h b/src/Textures.h
-index b129458f..02bf1fe0 100644
+index b129458..02bf1fe 100644
 --- a/src/Textures.h
 +++ b/src/Textures.h
 @@ -67,6 +67,9 @@ struct TextureCache
@@ -351,10 +511,25 @@ index b129458f..02bf1fe0 100644
  	u64 m_hdTexCacheSize = 0u;
  };
 diff --git a/src/gSP.cpp b/src/gSP.cpp
-index ab5ada9..22e6306 100644
 --- a/src/gSP.cpp
 +++ b/src/gSP.cpp
-@@ -176,6 +176,8 @@ void gSPMatrix( u32 matrix, u8 param )
+@@ -52,10 +52,15 @@
+ 	}
+ }
+ 
++void RT64EX_AdjustCombinedProjection(f32 combined[4][4]);
++void RT64EX_OnViewport();
++
+ static
+ void _gSPCombineMatrices()
+ {
+ 	MultMatrix(gSP.matrix.projection, gSP.matrix.modelView[gSP.matrix.modelViewi], gSP.matrix.combined);
++	// 16:9 camera: scale clip X once. The stored projection stays the game's.
++	RT64EX_AdjustCombinedProjection(gSP.matrix.combined);
+ 	gSP.changed &= ~CHANGED_MATRIX;
+ }
+ 
+@@ -176,6 +181,8 @@
  		return;
  	}
  
@@ -363,7 +538,24 @@ index ab5ada9..22e6306 100644
  	if (param & G_MTX_PROJECTION) {
  		if (param & G_MTX_LOAD)
  			CopyMatrix( gSP.matrix.projection, mtx );
-@@ -1315,6 +1317,8 @@ void gSPVertex(u32 a, u32 n, u32 v0)
+@@ -293,6 +300,8 @@
+ 	DebugMsg(DEBUG_NORMAL, "gSPViewport scale(%02f, %02f, %02f), trans(%02f, %02f, %02f)\n",
+ 		gSP.viewport.vscale[0], gSP.viewport.vscale[1], gSP.viewport.vscale[2],
+ 		gSP.viewport.vtrans[0], gSP.viewport.vtrans[1], gSP.viewport.vtrans[2]);
++
++	RT64EX_OnViewport();
+ }
+ 
+ void gSPForceMatrix( u32 mptr )
+@@ -305,6 +314,7 @@
+ 		return;
+ 	}
+ 
++	RT64EX_AdjustCombinedProjection(gSP.matrix.combined);
+ 	gSP.changed &= ~CHANGED_MATRIX;
+ 
+ 	DebugMsg(DEBUG_NORMAL, "gSPForceMatrix( 0x%08X );\n", mptr);
+@@ -1315,6 +1325,8 @@
  		return;
  	}
  
@@ -372,7 +564,7 @@ index ab5ada9..22e6306 100644
  	if ((gSP.geometryMode & G_LIGHTING) != 0) {
  
  		if ((gSP.changed & CHANGED_LIGHT) != 0)
-@@ -1752,7 +1756,7 @@ void gSPBranchLessZ(u32 branchdl, u32 vtx, u32 zval)
+@@ -1752,7 +1764,7 @@
  
  	SPVertex & v = dwnd().getDrawer().getVertex(vtx);
  	const u32 zTest = u32((v.z / v.w) * 1023.0f);
@@ -381,7 +573,7 @@ index ab5ada9..22e6306 100644
  		RSP.PC[RSP.PCi] = address;
  
  	DebugMsg(DEBUG_NORMAL, "gSPBranchLessZ( 0x%08X, %i, %i );\n", branchdl, vtx, zval );
-@@ -1769,7 +1773,7 @@ void gSPBranchLessW( u32 branchdl, u32 vtx, u32 wval )
+@@ -1769,7 +1781,7 @@
  	}
  
  	SPVertex & v = dwnd().getDrawer().getVertex(vtx);
@@ -390,7 +582,7 @@ index ab5ada9..22e6306 100644
  		RSP.PC[RSP.PCi] = address;
  
  	DebugMsg(DEBUG_NORMAL, "gSPBranchLessZ( 0x%08X, %i, %i );\n", branchdl, vtx, wval);
-@@ -1907,7 +1911,7 @@ bool gSPCullVertices( u32 v0, u32 vn )
+@@ -1907,7 +1919,7 @@
  
  void gSPCullDisplayList( u32 v0, u32 vn )
  {
@@ -399,8 +591,37 @@ index ab5ada9..22e6306 100644
  		if (RSP.PCi > 0)
  			RSP.PCi--;
  		else {
+diff --git a/src/gDP.cpp b/src/gDP.cpp
+--- a/src/gDP.cpp
++++ b/src/gDP.cpp
+@@ -165,6 +165,9 @@
+ #endif
+ }
+ 
++void RT64EX_OnColorImage();
++void RT64EX_OnScissor();
++
+ void gDPSetColorImage( u32 format, u32 size, u32 width, u32 address )
+ {
+ 	address = RSP_SegmentToPhysical( address );
+@@ -184,6 +187,7 @@
+ 		gDP.colorImage.width,
+ 		gDP.colorImage.address );
+ #endif
++	RT64EX_OnColorImage();
+ }
+ 
+ void gDPSetTextureImage(u32 format, u32 size, u32 width, u32 address)
+@@ -795,6 +799,7 @@
+ 		gDP.scissor.lrx,
+ 		gDP.scissor.lry );
+ #endif
++	RT64EX_OnScissor();
+ }
+ 
+ // This performs the same thing action as gDPFillRectangle but explicitly specifying what to overwrite
 diff --git a/src/uCodes/F3D.cpp b/src/uCodes/F3D.cpp
-index bc6bbffc..abb01602 100644
+index bc6bbff..abb0160 100644
 --- a/src/uCodes/F3D.cpp
 +++ b/src/uCodes/F3D.cpp
 @@ -150,7 +150,7 @@ void F3D_MoveWord( u32 w0, u32 w1 )
@@ -413,7 +634,7 @@ index bc6bbffc..abb01602 100644
  		case G_MW_FOG:
  /*			u32 fm, fo, min, max;
 diff --git a/src/uCodes/F3DEX2.cpp b/src/uCodes/F3DEX2.cpp
-index dc982986..75dfff4e 100644
+index dc98298..75dfff4 100644
 --- a/src/uCodes/F3DEX2.cpp
 +++ b/src/uCodes/F3DEX2.cpp
 @@ -93,7 +93,7 @@ void F3DEX2_MoveWord( u32 w0, u32 w1 )

@@ -153,7 +153,7 @@ internal resolution apply on the next start (Restart in the menu, or HOME and re
 
 | Section | What you'll find there |
 |---|---|
-| **Display** | **16:9** (default, fills the screen) or **4:3**; internal resolution **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated, default) or **30** (original) |
+| **Display** | **4:3** (default, original framing with letterboxing) or **16:9** (wider field of view, no stretching); internal resolution **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated, default) or **30** (original) |
 | **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times) |
 | **Audio** | Master, music, and sound-effect volumes |
 | **Performance** | Clock profile: Console Default, Docked GPU in Handheld (768 MHz GPU, the default), Horizon OC Docked Clocks, CPU Boost (1785 MHz, needs [Horizon OC](https://github.com/Horizon-OC/Horizon-OC)) |
@@ -174,10 +174,7 @@ smoothly.
 
 Planned work, in no particular order:
 
-- Implement true widescreen
-- On first launch, widescreen should be off by default
 - Allow controller remapping
-- Fix crash on reset
 - Optional: right analog stick moves the camera
 
 ## Building

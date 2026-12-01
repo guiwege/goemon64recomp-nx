@@ -542,8 +542,9 @@ void goemon64nx_seed_gliden64_config() {
     set_param(general, "VerticalSync", bool_param(true), false);
     // 2× (640×480) or 3× (960×720). Applied at PluginStartup; changing them in
     // NX Options needs a Restart (UseNativeResolutionFactor is not hot).
-    // GLideN64: 1 = force 4:3, 2 = force 16:9. Do not seed 3 (adjust 4:3):
-    // Goemon's Expand patches already widen FOV/HUD; 3 on top doubles it.
+    // GLideN64: 1 = force 4:3, 2 = force 16:9. Do not seed 3 (adjust 4:3).
+    // A wide camera scales projection X by 3/4 itself; adjust would scale it
+    // again. The game patches do not touch the matrix.
     constexpr int kAspectForce43 = 1;
     constexpr int kAspectForce169 = 2;
     const int native_res = nx::resolution_factor();

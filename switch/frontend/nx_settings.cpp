@@ -25,8 +25,8 @@ constexpr std::initializer_list<const char *> OFF_ON = {"Off", "On"};
 // (0 = Off, 1 = On; AnalogCamMode is On=0 / Off=1).
 const nx::SettingInfo SETTINGS[COUNT] = {
     {"Display", "aspect_ratio", "Aspect Ratio",
-     "16:9 fills the screen. 4:3 shows the original framing with black bars on the sides.", 0,
-     {"16:9", "4:3"}, 0, 0, 0, true},
+     "16:9 shows more on the sides without squashing the picture. 4:3 is the original framing, with black bars.",
+     1, {"16:9", "4:3"}, 0, 0, 0, true},
     {"Display", "resolution", "Resolution",
      "Internal resolution. 2x is lighter on the console, 3x fills the height of the 720p screen.", 0,
      {"2x (640x480)", "3x (960x720)"}, 0, 0, 0, true},

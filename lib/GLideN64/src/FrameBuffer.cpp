@@ -31,6 +31,12 @@
 using namespace std;
 using namespace graphics;
 
+bool RT64EX_WidenMainColorTexture(CachedTexture *_pTexture, u32 _n64Width, u32 _size);
+void RT64EX_MatchColorTextureSize(CachedTexture *_pDst, const CachedTexture *_pSrc);
+f32 RT64EX_FbTextureScale(f32 _pixelsPerN64, u32 _texturePixels);
+void RT64EX_WidePresent(const FrameBuffer *_pBuffer, const CachedTexture *_pTexture,
+			s32 _src[4], s32 _dst[4], s32 _hOffset, s32 _vOffset);
+
 FrameBuffer::FrameBuffer()
 	: m_copyFBO(ObjectHandle::defaultFramebuffer)
 	, m_ColorBufferFBO(0)
@@ -174,6 +180,7 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
 
 	const u16 maxHeight = VI_GetMaxBufferHeight(_width);
 	_initTexture(_width, maxHeight, _format, _size, m_pTexture);
+	const bool wide = RT64EX_WidenMainColorTexture(m_pTexture, _width, _size);
 
 	if (config.video.multisampling != 0) {
 		_setAndAttachTexture(m_FBO, m_pTexture, 0, true);
@@ -181,6 +188,7 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
 
 		m_pResolveTexture = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
 		_initTexture(_width, maxHeight, _format, _size, m_pResolveTexture);
+		RT64EX_WidenMainColorTexture(m_pResolveTexture, _width, _size);
 		m_resolveFBO = gfxContext.createFramebuffer();
 		_setAndAttachTexture(m_resolveFBO, m_pResolveTexture, 0, false);
 		assert(!gfxContext.isFramebufferError());
@@ -189,7 +197,12 @@ void FrameBuffer::init(u32 _address, u16 _format, u16 _size, u16 _width, bool _c
 	} else
 		_setAndAttachTexture(m_FBO, m_pTexture, 0, false);
 
-//	gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
+	// Columns past the 4:3 image are outside the game's clear. Start them black
+	// so the present does not show undefined texture memory.
+	if (wide) {
+		gfxContext.bindFramebuffer(bufferTarget::DRAW_FRAMEBUFFER, m_FBO);
+		gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
+	}
 }
 
 void FrameBuffer::updateEndAddress()
@@ -436,6 +449,7 @@ void FrameBuffer::_initCopyTexture()
 		textureTarget::TEXTURE_2D_MULTISAMPLE : textureTarget::TEXTURE_2D);
 	_initTexture(static_cast<u16>(m_width), VI_GetMaxBufferHeight(static_cast<u16>(m_width)),
 				 m_pTexture->format, m_pTexture->size, m_pFrameBufferCopyTexture);
+	RT64EX_MatchColorTextureSize(m_pFrameBufferCopyTexture, m_pTexture);
 	_setAndAttachTexture(m_copyFBO, m_pFrameBufferCopyTexture, 0, config.video.multisampling != 0);
 	if (config.video.multisampling != 0)
 		m_pFrameBufferCopyTexture->frameBufferTexture = CachedTexture::fbMultiSample;
@@ -448,6 +462,7 @@ void FrameBuffer::interpCopy(u32 _slot, bool _save)
 		m_pInterpTexture[_slot] = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
 		_initTexture(static_cast<u16>(m_width), VI_GetMaxBufferHeight(static_cast<u16>(m_width)),
 					 m_pTexture->format, m_pTexture->size, m_pInterpTexture[_slot]);
+		RT64EX_MatchColorTextureSize(m_pInterpTexture[_slot], m_pTexture);
 		_setAndAttachTexture(m_interpFBO[_slot], m_pInterpTexture[_slot], 0, false);
 	}
 
@@ -531,8 +546,8 @@ CachedTexture * FrameBuffer::getTexture(u32 _t)
 	if (!getDepthTexture && (gSP.textureTile[_t]->clamps == 0 || gSP.textureTile[_t]->clampt == 0))
 		pTexture = _getSubTexture(_t);
 
-	pTexture->scaleS = m_scale / static_cast<f32>(pTexture->width);
-	pTexture->scaleT = m_scale / static_cast<f32>(pTexture->height);
+	pTexture->scaleS = RT64EX_FbTextureScale(m_scale, pTexture->width);
+	pTexture->scaleT = RT64EX_FbTextureScale(m_scale, pTexture->height);
 
 	pTexture->shiftScaleS = calcShiftScaleS(*gSP.textureTile[_t]);
 	pTexture->shiftScaleT = calcShiftScaleT(*gSP.textureTile[_t]);
@@ -551,8 +566,8 @@ CachedTexture * FrameBuffer::getTextureBG()
 			pTexture = _copyFrameBufferTexture();
 	}
 
-	pTexture->scaleS = m_scale / static_cast<f32>(pTexture->width);
-	pTexture->scaleT = m_scale / static_cast<f32>(pTexture->height);
+	pTexture->scaleS = RT64EX_FbTextureScale(m_scale, pTexture->width);
+	pTexture->scaleT = RT64EX_FbTextureScale(m_scale, pTexture->height);
 
 	pTexture->shiftScaleS = 1.0f;
 	pTexture->shiftScaleT = 1.0f;
@@ -1627,6 +1642,8 @@ void FrameBufferList::renderBuffer()
 	} else {
 		readBuffer = pFilteredBuffer->m_FBO;
 	}
+
+	RT64EX_WidePresent(pFilteredBuffer, pBufferTexture, srcCoord, dstCoord, hOffset, vOffset);
 
 	m_overscan.activate();
 	gfxContext.clearColorBuffer(0.0f, 0.0f, 0.0f, 0.0f);
