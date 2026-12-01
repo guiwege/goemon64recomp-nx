@@ -84,7 +84,7 @@ enum class Widget { Text, Checkbox, Choice, Slider };
 
 std::atomic<bool> owns_pad{false};
 bool is_open = false;
-// Closed, but the pad stays away from the game until every button is up, so B, - or + do not leak into it.
+// Closed, but the pad stays away from the game until every button is up, so Y, - or + do not leak into it.
 bool release_pending = false;
 bool changed = false;
 bool scroll_to_selection = false;
@@ -325,7 +325,7 @@ const char *icon_description(Icon which) {
     return "";
 }
 
-// A cycles through the values and toggles; left/right stop at the ends of a number range.
+// B cycles through the values and toggles; left/right stop at the ends of a number range.
 void change_selected(int direction, bool wrap) {
     if (selected < 0) {
         return;
@@ -455,14 +455,14 @@ void press_icon() {
 void handle_modal(uint32_t actions) {
     switch (modal) {
         case Modal::Help:
-            if (actions & (NX_A | NX_B)) {
+            if (actions & (NX_CONFIRM | NX_CANCEL)) {
                 modal = Modal::None;
             }
             break;
         case Modal::Confirm:
-            if (actions & NX_B) {
+            if (actions & NX_CANCEL) {
                 modal = Modal::None;
-            } else if ((actions & NX_A) && (!confirm_restart || can_restart())) {
+            } else if ((actions & NX_CONFIRM) && (!confirm_restart || can_restart())) {
                 leave_game(confirm_restart);
             }
             break;
@@ -474,11 +474,11 @@ void handle_modal(uint32_t actions) {
             if (actions & NX_DOWN) {
                 choice_index = std::min(last, choice_index + 1);
             }
-            if (actions & NX_A) {
+            if (actions & NX_CONFIRM) {
                 apply_choice();
                 modal = Modal::None;
             }
-            if (actions & NX_B) {
+            if (actions & NX_CANCEL) {
                 modal = Modal::None;
             }
             break;
@@ -495,18 +495,18 @@ void handle_zone_input(uint32_t pressed, uint32_t actions) {
     }
     switch (zone) {
         case Zone::Sidebar:
-            if (actions & NX_B) {
+            if (actions & NX_CANCEL) {
                 close_menu();
             } else if (actions & NX_UP) {
                 move_section(-1);
             } else if (actions & NX_DOWN) {
                 move_section(1);
-            } else if (actions & (NX_RIGHT | NX_A)) {
+            } else if (actions & (NX_RIGHT | NX_CONFIRM)) {
                 enter_content();
             }
             break;
         case Zone::Content:
-            if (actions & NX_B) {
+            if (actions & NX_CANCEL) {
                 zone = Zone::Sidebar;
             } else if (actions & NX_UP) {
                 move_selection(-1);
@@ -516,18 +516,18 @@ void handle_zone_input(uint32_t pressed, uint32_t actions) {
                 adjust_row(-1);
             } else if (actions & NX_RIGHT) {
                 adjust_row(1);
-            } else if (actions & NX_A) {
+            } else if (actions & NX_CONFIRM) {
                 activate_row();
             }
             break;
         case Zone::Toolbar:
-            if (actions & (NX_B | NX_DOWN)) {
+            if (actions & (NX_CANCEL | NX_DOWN)) {
                 zone = Zone::Sidebar;
             } else if (actions & NX_LEFT) {
                 icon = std::max(0, icon - 1);
             } else if (actions & NX_RIGHT) {
                 icon = std::min(ICON_COUNT - 1, icon + 1);
-            } else if (actions & NX_A) {
+            } else if (actions & NX_CONFIRM) {
                 press_icon();
             }
             break;
@@ -804,10 +804,10 @@ void draw_footer(const Theme &theme) {
         ImGui::TextUnformatted("* Applies the next time the game starts.");
         ImGui::PopStyleColor();
     }
-    const char *hint = zone == Zone::Sidebar ? "Up/Down Section A Open L/R Tab B Close"
+    const char *hint = zone == Zone::Sidebar ? "Up/Down Section B Open L/R Tab Y Close"
                        : zone == Zone::Content
-                           ? "Up/Down Select Left/Right Change A Toggle or choose B Back"
-                           : "Left/Right Choose A Select B Back";
+                           ? "Up/Down Select Left/Right Change B Toggle or choose Y Back"
+                           : "Left/Right Choose B Select Y Back";
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y -
                          ImGui::GetTextLineHeight());
     ImGui::PushStyleColor(ImGuiCol_Text, theme.text_dim);
@@ -827,23 +827,23 @@ void draw_modal(ImVec2 screen, const Theme &theme) {
                 nx::menu::dialog(draw, screen, "Restart Game",
                                  {"The homebrew loader that started the game",
                                   "cannot start it again: use Quit Game."},
-                                 "B Back", theme);
+                                 "Y Back", theme);
             } else {
                 nx::menu::dialog(
                     draw, screen, confirm_restart ? "Restart the game?" : "Quit the game?",
                     {confirm_restart ? "It closes and starts again, applying display settings."
                                      : "It closes and returns to the homebrew menu.",
                      "Progress since your last save is lost."},
-                    "A Yes B No", theme);
+                    "B Yes Y No", theme);
             }
             break;
         case Modal::Help:
             nx::menu::dialog(draw, screen, "Buttons",
                              {"- and + Open or close this menu", "L / R Previous or next tab",
-                              "Up / Down Section, then setting", "A Open, toggle, choose",
-                              "Left / Right Change a value", "B Back, then close",
+                              "Up / Down Section, then setting", "B Open, toggle, choose",
+                              "Left / Right Change a value", "Y Back, then close",
                               "Up on the first section reaches these buttons."},
-                             "A or B Close", theme);
+                             "B or Y Close", theme);
             break;
         case Modal::None:
             break;

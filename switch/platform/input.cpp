@@ -100,8 +100,8 @@ uint16_t to_n64_buttons(const NxPad &pad) {
         uint16_t n64;
     };
     static constexpr Binding bindings[] = {
-        {NX_A, N64_A},
-        {NX_B, N64_B},
+        {NX_CONFIRM, N64_A},
+        {NX_CANCEL, N64_B},
         {NX_ZL, N64_Z},
         {NX_L, N64_L},
         {NX_R, N64_R},
@@ -244,14 +244,14 @@ bool recomp::get_n64_input(int controller_num, uint16_t *buttons_out, float *x_o
         pad = NxPad{};
     } else {
         if (nx::get(nx::Setting::FaceButtons) != 0) {
-            const uint32_t a = pad.buttons & NX_A;
-            const uint32_t b = pad.buttons & NX_B;
-            pad.buttons &= ~(NX_A | NX_B);
-            if (a != 0) {
-                pad.buttons |= NX_B;
+            const uint32_t confirm = pad.buttons & NX_CONFIRM;
+            const uint32_t cancel = pad.buttons & NX_CANCEL;
+            pad.buttons &= ~(NX_CONFIRM | NX_CANCEL);
+            if (confirm != 0) {
+                pad.buttons |= NX_CANCEL;
             }
-            if (b != 0) {
-                pad.buttons |= NX_A;
+            if (cancel != 0) {
+                pad.buttons |= NX_CONFIRM;
             }
         }
         pad.buttons = start_filter.apply(pad.buttons, SDL_GetTicks64());

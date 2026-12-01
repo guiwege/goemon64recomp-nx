@@ -11,6 +11,10 @@
 #   ./scripts/nxlink.sh -s
 #   ./scripts/nxlink.sh -a 192.168.1.50 -s
 # Extra args are passed to nxlink. SWITCH_IP sets -a if you did not pass it.
+# The game NRO is uploaded with -p goemon64recomp-nx/goemon64recomp-nx.nro so the
+# netloader writes sdmc:/switch/goemon64recomp-nx/goemon64recomp-nx.nro. A bare
+# filename lands at sdmc:/switch/goemon64recomp-nx.nro; Sphaira then lists a second
+# entry that crashes because the ROM and saves live in the subdirectory.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,18 +37,33 @@ if [[ -z "${nro}" && -d "${ROOT}/sdmc-staging/switch/goemon64recomp-nx" ]]; then
 fi
 [[ -n "${nro}" ]] || die "no .nro in build/switch, build/switch-hello, or sdmc-staging — run scripts/build-nro.sh first"
 
+nro_name="$(basename "${nro}")"
+upload_path=""
+if [[ "${nro_name}" == "goemon64recomp-nx.nro" ]]; then
+  upload_path="goemon64recomp-nx/${nro_name}"
+fi
+
 args=()
 have_addr=0
 have_server=0
+have_path=0
 for a in "$@"; do
   case "${a}" in
     -a|--address) have_addr=1 ;;
     -s|--server) have_server=1 ;;
+    -p|--path|--path=*) have_path=1 ;;
   esac
   args+=("${a}")
 done
 if ((have_addr == 0)) && [[ -n "${SWITCH_IP:-}" ]]; then
   args=(-a "${SWITCH_IP}" "${args[@]}")
+fi
+sd_rel="${nro_name}"
+if ((have_path == 0)) && [[ -n "${upload_path}" ]]; then
+  args=(-p "${upload_path}" "${args[@]}")
+  sd_rel="${upload_path}"
+elif ((have_path == 1)); then
+  sd_rel=""
 fi
 # Always start the stdout server so crashes show up on this terminal and in logs/.
 if ((have_server == 0)); then
@@ -58,6 +77,9 @@ logfile="${log_dir}/nxlink-${stamp}.log"
 
 nro_in_container="/work/${nro#"${ROOT}"/}"
 echo "nxlink ${args[*]} ${nro_in_container}"
+if [[ -n "${sd_rel}" ]]; then
+  echo "on SD: sdmc:/switch/${sd_rel}"
+fi
 echo "capture: ${logfile}"
 echo "on the Switch: hbmenu → Y (netloader). Title override still recommended after this probe."
 set +e
