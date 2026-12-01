@@ -120,14 +120,16 @@ Launching from the Album (applet mode) only gets about 400 MB. This port allocat
 
 ## Controls
 
-Joy-Con and Pro Controller use Nintendo **button labels**
-(`SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS=1`): physical **A** is N64 A, not the south face.
-Pad 0 always reports connected. **Face Buttons** in NX Options can swap A/B **in the game
-only**; the menu keeps Nintendo labels.
+SDL reports face buttons by position, not by the label printed on the controller.
+The south button (labeled **B**) is N64 A, and the west button (labeled **Y**) is N64 B.
+Switch A and X have no N64 face button.
+Pad 0 always reports connected. **Face Buttons** in NX Options swaps B and Y (jump and
+attack) **in the game only**; NX Options keeps **B** to confirm and **Y** to go back.
 
 | Switch | N64 | In Goemon |
 |---|---|---|
-| A / B | A / B | jump / attack |
+| B | A | jump, interact, confirm in the game's menus |
+| Y | B | attack, go back in the game's menus |
 | ZL (trigger ≥ 0.5) | Z | crawl |
 | L | L | unused in vanilla; kept for mods |
 | R **or** ZR | R | camera: hold R and tilt the right stick (C) |
@@ -141,7 +143,7 @@ only**; the menu keeps Nintendo labels.
 ## Options
 
 Press **Minus and Plus** together while playing to open **NX Options**. Plus alone still
-pauses and does not open the menu. **B** backs out, then closes. Help / Quit / Restart /
+pauses and does not open the menu. **B** confirms and **Y** backs out, then closes. Help / Quit / Restart /
 Close sit on the top bar. Restart is enabled when the homebrew loader supports
 `envSetNextLoad` (title override from the Homebrew Menu does). The game keeps running
 (audio included); only the pad is held.
@@ -174,7 +176,6 @@ Planned work, in no particular order:
 
 - Implement true widescreen
 - On first launch, widescreen should be off by default
-- Standardize A as jump and Y as attack
 - Allow controller remapping
 - Fix crash on reset
 - Optional: right analog stick moves the camera
@@ -237,7 +238,9 @@ this probe. From the host:
 
 The wrapper enters the SDK container with `--network host` and streams stdout to the terminal
 and `logs/nxlink-YYYYMMDD-HHMMSS.log` on the host. The same lines go to `goemon64.log` on
-the SD card. After the run, if ftpd is open:
+the SD card. The game NRO is written to `sdmc:/switch/goemon64recomp-nx/goemon64recomp-nx.nro`,
+replacing the installed copy, so Sphaira keeps a single entry next to the ROM and saves.
+After the run, if ftpd is open:
 
 ```bash
 SWITCH_IP=192.168.15.5 ./scripts/pull-sd-logs.sh

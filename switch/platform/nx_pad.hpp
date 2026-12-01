@@ -3,8 +3,11 @@
 
 #include <cstdint>
 
-// Player 1's pad in Switch terms. Shared by the N64 mapping (input.cpp) and
-// the NX Options menu (−+ combo). Copied from DK64Recomp-NX nx_pad.h.
+// Player 1's pad. Shared by the N64 mapping (input.cpp) and the NX Options menu.
+// NX_A/B/X/Y follow SDL positions (Xbox layout). On this driver that is not the
+// label printed on the Switch: south NX_A is labeled B, east NX_B is labeled A,
+// west NX_X is labeled Y, north NX_Y is labeled X.
+// Copied from DK64Recomp-NX nx_pad.h.
 
 enum NxButton : uint32_t {
     NX_A = 1u << 0,
@@ -24,6 +27,10 @@ enum NxButton : uint32_t {
     NX_LSTICK = 1u << 14,
     NX_RSTICK = 1u << 15,
 };
+
+// Printed labels. Confirm is the south button (B); cancel is the west button (Y).
+constexpr uint32_t NX_CONFIRM = NX_A;
+constexpr uint32_t NX_CANCEL = NX_X;
 
 struct NxPad {
     uint32_t buttons = 0;
