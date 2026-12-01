@@ -16,6 +16,8 @@
 
 using namespace graphics;
 
+u32 RT64EX_ScreenDepthPixelWidth(u32 _n64Width, u32 _nativeRes);
+
 DepthBuffer::DepthBuffer()
 {
 	m_copyFBO = gfxContext.createFramebuffer();
@@ -119,7 +121,7 @@ void DepthBuffer::_initDepthBufferTexture(const FrameBuffer * _pBuffer, CachedTe
 			_pTexture->width = static_cast<u16>(dwnd().getWidth());
 			_pTexture->height = static_cast<u16>(static_cast<u32>(static_cast<f32>(maxHeight) * dwnd().getScaleX()));
 		} else {
-			_pTexture->width = static_cast<u16>(VI.width * config.frameBufferEmulation.nativeResFactor);
+			_pTexture->width = static_cast<u16>(RT64EX_ScreenDepthPixelWidth(VI.width, config.frameBufferEmulation.nativeResFactor));
 			_pTexture->height = static_cast<u16>(maxHeight * config.frameBufferEmulation.nativeResFactor);
 		}
 		_pTexture->address = gDP.depthImageAddress;
@@ -174,7 +176,7 @@ void DepthBuffer::_initDepthBufferRenderbuffer(FrameBuffer * _pBuffer)
 			m_depthRenderbufferWidth = dwnd().getWidth();
 			height = static_cast<u32>(static_cast<f32>(VI_GetMaxBufferHeight(static_cast<u16>(VI.width))) * dwnd().getScaleX());
 		} else {
-			m_depthRenderbufferWidth = VI.width * config.frameBufferEmulation.nativeResFactor;
+			m_depthRenderbufferWidth = RT64EX_ScreenDepthPixelWidth(VI.width, config.frameBufferEmulation.nativeResFactor);
 			height = VI_GetMaxBufferHeight(static_cast<u16>(VI.width)) * config.frameBufferEmulation.nativeResFactor;
 		}
 	}

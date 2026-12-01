@@ -72,8 +72,6 @@ extern "C" void recomp_get_window_resolution(uint8_t* rdram, recomp_context* ctx
 extern "C" void recomp_get_target_aspect_ratio(uint8_t* rdram, recomp_context* ctx) {
     ultramodern::renderer::GraphicsConfig graphics_config = ultramodern::renderer::get_graphics_config();
     float original = _arg<0, float>(rdram, ctx);
-    int width, height;
-    recompui::get_window_size(width, height);
 
     switch (graphics_config.ar_option) {
         case ultramodern::renderer::AspectRatio::Original:
@@ -81,7 +79,8 @@ extern "C" void recomp_get_target_aspect_ratio(uint8_t* rdram, recomp_context* c
             _return(ctx, original);
             return;
         case ultramodern::renderer::AspectRatio::Expand:
-            _return(ctx, std::max(static_cast<float>(width) / height, original));
+            // Fixed 16:9. Window width/height would follow an ultrawide display.
+            _return(ctx, 16.0f / 9.0f);
             return;
     }
 }
