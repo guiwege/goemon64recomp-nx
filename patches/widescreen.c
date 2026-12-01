@@ -6,7 +6,9 @@ static const f32 g_original_aspect_ratio = (f32)SCREEN_WIDTH / (f32)SCREEN_HEIGH
 static f32 g_spinning_sun_previous_aspect_ratio = 0.0f;
 
 // @recomp Patched to accomodate the spinning sun effect for widescreen.
-RECOMP_PATCH void func_80214530_69BF30(SpinningSunTask *task, Object *object) 
+// NX: RecompiledPatches/patches.c also calls RT64EX_NotifyTitleScreen here so
+// intro stills stop using the 2D 4:3 lock. Keep that call if this file is recompiled.
+RECOMP_PATCH void func_80214530_69BF30(SpinningSunTask *task, Object *object)  
 {
     f32 current_aspect_ratio = recomp_get_target_aspect_ratio(g_original_aspect_ratio);
 

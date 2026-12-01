@@ -14,6 +14,7 @@ namespace goemon64nx {
 namespace {
 
 bool g_inited = false;
+u64 g_heap_size_at_init = 0;
 
 const char *applet_type_name(AppletType t) {
     switch (t) {
@@ -103,7 +104,22 @@ void platform_init() {
     nx_log("nxlink stdout: %s", nx_log_nxlink_connected() ? "connected" : "not connected");
     nx_log("nv transfermem: %u MiB",
            static_cast<unsigned>(__nx_nv_transfermem_size / (1024u * 1024u)));
+    svcGetInfo(&g_heap_size_at_init, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0);
     nx_debug_checkpoint("platform_init done");
+}
+
+void platform_exit() {
+    u64 heap_now = 0;
+    svcGetInfo(&heap_now, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0);
+    nx_log("platform_exit heap %llu MiB -> %llu MiB",
+           static_cast<unsigned long long>(heap_now / (1024ull * 1024ull)),
+           static_cast<unsigned long long>(g_heap_size_at_init / (1024ull * 1024ull)));
+    if (g_heap_size_at_init != 0 && heap_now > g_heap_size_at_init) {
+        void *addr = nullptr;
+        const Result rc = svcSetHeapSize(&addr, g_heap_size_at_init);
+        nx_log("svcSetHeapSize rc=0x%x", rc);
+    }
+    nx_debug_checkpoint("platform_exit");
 }
 
 } // namespace goemon64nx

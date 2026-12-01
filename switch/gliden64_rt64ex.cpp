@@ -19,8 +19,10 @@
 // X × 3/4 and a viewport and scissor × 4/3; everything else keeps its size
 // and shifts into the 4:3 center. Fill/texrect that cover the frame width,
 // alone or as same-height slices (Konami logo, split sky), stretch to the
-// wide buffer; partial rects stay in the 4:3 core. gEX origin anchoring stays
-// out.
+// wide buffer; partial rects stay in the 4:3 core. Before the title screen,
+// covering texrects on a 2D-only display list (Konami still, production-committee
+// mark) keep that 4:3 core so the photograph is not stretched; fills still
+// expand. gEX origin anchoring stays out.
 
 #include <algorithm>
 #include <atomic>
@@ -380,10 +382,22 @@ struct RectSpan {
 };
 
 std::vector<RectSpan> g_rectSpans;
+std::atomic<bool> g_titleStarted{false};
+bool g_dlSawTriangles = false;
+bool g_lookAheadSawTriangles = false;
+bool g_triangleScanDone = false;
 
 void flushWideRects()
 {
 	g_rectSpans.clear();
+}
+
+void resetWideDlState()
+{
+	flushWideRects();
+	g_dlSawTriangles = false;
+	g_lookAheadSawTriangles = false;
+	g_triangleScanDone = false;
 }
 
 bool sameRectHeight(f32 auly, f32 alry, f32 buly, f32 blry)
@@ -394,6 +408,18 @@ bool sameRectHeight(f32 auly, f32 alry, f32 buly, f32 blry)
 bool gbiIs(u32 cmd, u32 opcode)
 {
 	return opcode <= 0xFFu && cmd == opcode;
+}
+
+bool gbiIsGeometryCmd(u32 cmd)
+{
+	return gbiIs(cmd, G_VTX) || gbiIs(cmd, G_TRI1) || gbiIs(cmd, G_TRI2) ||
+	       gbiIs(cmd, G_QUAD);
+}
+
+bool gbiIs3DLookAhead(u32 cmd)
+{
+	return gbiIsGeometryCmd(cmd) || gbiIs(cmd, G_CULLDL) || gbiIs(cmd, G_BRANCH_Z) ||
+	       gbiIs(cmd, G_BRANCH_W);
 }
 
 bool readGfx(u32 pc, u32 &w0, u32 &w1)
@@ -514,10 +540,10 @@ void scanAheadRects()
 		// Viewport, force-matrix and lights: extra Gfx words, or a new projection.
 		if (gbiIs(cmd, G_MOVEMEM))
 			return;
-		if (gbiIs(cmd, G_VTX) || gbiIs(cmd, G_TRI1) || gbiIs(cmd, G_TRI2) ||
-		    gbiIs(cmd, G_QUAD) || gbiIs(cmd, G_CULLDL) || gbiIs(cmd, G_BRANCH_Z) ||
-		    gbiIs(cmd, G_BRANCH_W))
+		if (gbiIs3DLookAhead(cmd)) {
+			g_lookAheadSawTriangles = true;
 			return;
+		}
 		if (gbiIs(cmd, G_DL)) {
 			const u32 addr = resolveLookAheadAddr(w1);
 			if (addr == 0xFFFFFFFF)
@@ -546,6 +572,68 @@ void scanAheadRects()
 	}
 }
 
+// True if this display list still has 3D, or the walk could not finish. Only
+// a complete walk with no geometry means a 2D still (intro photographs).
+bool scanAheadHasTriangles()
+{
+	if (RSP.LLE)
+		return true;
+	u32 stack[18];
+	u32 sp = 0;
+	for (u32 i = 0; i < RSP.PCi && sp < 18; i++)
+		stack[sp++] = RSP.PC[i];
+	u32 pc = RSP.PC[RSP.PCi];
+	for (u32 n = 0; n < kRectScanLimit; n++) {
+		u32 w0 = 0, w1 = 0;
+		if (!readGfx(pc, w0, w1))
+			return true;
+		const u32 cmd = _SHIFTR(w0, 24, 8);
+		if (gbiIs3DLookAhead(cmd))
+			return true;
+		if (cmd == G_TEXRECT || cmd == G_TEXRECTFLIP) {
+			pc += texRectExtraBytes(pc);
+			continue;
+		}
+		if (gbiIs(cmd, G_DL)) {
+			const u32 addr = resolveLookAheadAddr(w1);
+			if (addr == 0xFFFFFFFF)
+				return true;
+			if (_SHIFTR(w0, 16, 8) == G_DL_NOPUSH)
+				pc = addr;
+			else if (sp < 18) {
+				stack[sp++] = pc + 8;
+				pc = addr;
+			} else
+				return true;
+			continue;
+		}
+		if (gbiIs(cmd, G_ENDDL)) {
+			if (sp == 0)
+				return false;
+			pc = stack[--sp];
+			continue;
+		}
+		if (cmd == kExOpcode) {
+			const u32 op = _SHIFTR(w0, 0, 24);
+			pc += 8u * (op < kExOpMax ? kExLen[op] : 1u);
+			continue;
+		}
+		pc += 8;
+	}
+	return true;
+}
+
+bool dlHas3D()
+{
+	if (g_dlSawTriangles || g_lookAheadSawTriangles)
+		return true;
+	if (!g_triangleScanDone) {
+		g_triangleScanDone = true;
+		g_lookAheadSawTriangles = scanAheadHasTriangles();
+	}
+	return g_lookAheadSawTriangles;
+}
+
 void decideRectSpans(f32 frameWidth)
 {
 	scanAheadRects();
@@ -566,19 +654,22 @@ RectSpan *findRectSpan(f32 uly, f32 lry)
 	return nullptr;
 }
 
-void adjustWideRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry)
+void adjustWideRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry, bool textured)
 {
 	if (!wideColorImage())
 		return;
 	const f32 frameWidth = static_cast<f32>(gDP.colorImage.width);
 	if (frameWidth <= 0.0f)
 		return;
+	const bool stillTex = textured && !g_titleStarted.load(std::memory_order_acquire) &&
+			      !dlHas3D();
 	addRectSpan(ulx, uly, lrx, lry);
 	RectSpan *span = findRectSpan(uly, lry);
 	if (span == nullptr)
 		return;
 	if (!span->decided) {
-		if (coversFrameWidth(std::min(ulx, lrx), std::max(ulx, lrx), frameWidth)) {
+		if (coversFrameWidth(std::min(ulx, lrx), std::max(ulx, lrx), frameWidth) &&
+		    !stillTex) {
 			span->stretch = true;
 			span->decided = true;
 		} else {
@@ -588,7 +679,7 @@ void adjustWideRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry)
 				return;
 		}
 	}
-	if (span->stretch) {
+	if (span->stretch && !stillTex) {
 		ulx *= kWideExpand;
 		lrx *= kWideExpand;
 		static bool loggedStretch = false;
@@ -599,6 +690,11 @@ void adjustWideRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry)
 	} else {
 		ulx += wideMargin(gDP.colorImage.width);
 		lrx += wideMargin(gDP.colorImage.width);
+		static bool loggedStill = false;
+		if (stillTex && !loggedStill) {
+			loggedStill = true;
+			nx_log("RT64EX intro still: texrect stays 4:3 (no stretch)");
+		}
 	}
 }
 
@@ -633,9 +729,21 @@ void RT64EX_OnColorImage()
 	reapplyWideFrame();
 }
 
-void RT64EX_AdjustRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry)
+void RT64EX_OnProcessDList()
 {
-	adjustWideRect(ulx, lrx, uly, lry);
+	resetWideDlState();
+}
+
+extern "C" void RT64EX_NotifyTitleScreen()
+{
+	if (g_titleStarted.exchange(true, std::memory_order_acq_rel))
+		return;
+	nx_log("RT64EX title screen: intro still 4:3 lock ends");
+}
+
+void RT64EX_AdjustRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry, bool textured)
+{
+	adjustWideRect(ulx, lrx, uly, lry, textured);
 }
 
 void RT64EX_AdjustCombinedProjection(f32 combined[4][4])
@@ -1338,9 +1446,10 @@ static void interp_note_matrix_group(u32 flags) {
 
 void RT64EX_OnCommand(u32 w0, u32 w1) {
 	const u32 cmd = _SHIFTR(w0, 24, 8);
-	if ((gbiIs(cmd, G_ENDDL) && RSP.PCi == 0) || gbiIs(cmd, G_VTX) || gbiIs(cmd, G_TRI1) ||
-	    gbiIs(cmd, G_TRI2) || gbiIs(cmd, G_QUAD))
+	if ((gbiIs(cmd, G_ENDDL) && RSP.PCi == 0) || gbiIsGeometryCmd(cmd))
 		flushWideRects();
+	if (gbiIsGeometryCmd(cmd))
+		g_dlSawTriangles = true;
 	++g_dlCommandCount;
 	// 512 MiB RDRAM makes a missed G_ENDDL scan the whole mapping. Stop it.
 	if (g_dlCommandCount >= 250000u) {

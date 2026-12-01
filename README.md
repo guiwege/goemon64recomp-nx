@@ -175,7 +175,6 @@ smoothly.
 Planned work, in no particular order:
 
 - Allow controller remapping
-- Fix crash on reset
 - Optional: right analog stick moves the camera
 
 ## Building

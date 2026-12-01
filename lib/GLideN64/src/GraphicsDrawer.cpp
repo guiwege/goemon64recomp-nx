@@ -1187,7 +1187,7 @@ void GraphicsDrawer::drawRect(int _ulx, int _uly, int _lrx, int _lry)
 		}
 	}
 
-	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y);
+	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, false);
 	m_rect[2].x = m_rect[0].x;
 	m_rect[3].x = m_rect[1].x;
 
@@ -1532,7 +1532,7 @@ void GraphicsDrawer::drawTexturedRect(const TexturedRectParams & _params)
 		}
 	}
 
-	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y);
+	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, true);
 	m_rect[2].x = m_rect[0].x;
 	m_rect[3].x = m_rect[1].x;
 

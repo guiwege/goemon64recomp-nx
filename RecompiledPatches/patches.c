@@ -8865,9 +8865,12 @@ RECOMP_FUNC void func_801CBB94_65EA44(uint8_t* rdram, recomp_context* ctx) {
     // 0x8080443C: addiu       $sp, $sp, 0x18
     ctx->r29 = ADD32(ctx->r29, 0X18);
 ;}
+extern void RT64EX_NotifyTitleScreen(void);
+
 RECOMP_FUNC void func_80214530_69BF30(uint8_t* rdram, recomp_context* ctx) {
     uint64_t hi = 0, lo = 0, result = 0;
     int c1cs = 0;
+    RT64EX_NotifyTitleScreen();
     // 0x80804440: addiu       $sp, $sp, -0x20
     ctx->r29 = ADD32(ctx->r29, -0X20);
     // 0x80804444: sw          $ra, 0x1C($sp)

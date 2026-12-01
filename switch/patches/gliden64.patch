@@ -7,10 +7,10 @@
 #   Texture cache cap 8000 (matches __nx_nv_transfermem_size = 32 MiB)
 #   atomicops.h: POSIX semaphore under __SWITCH__
 #   GBI.cpp: RT64EX_Init after F3DEX (Goemon) and F3DEX2
-#   RSP.cpp: RT64EX_OnCommand in the DL loop
+#   RSP.cpp: RT64EX_OnProcessDList at each new DL; RT64EX_OnCommand in the loop
 #   RSP.h: RSP_SegmentToPhysicalEx (512 MiB RDRAM, no 8 MiB mask);
 #          RT64EX_OnMatrix / OnVertices / OnDecision / SkipKnownMaxY /
-#          RT64EX_AdjustRect
+#          RT64EX_OnProcessDList / RT64EX_AdjustRect (fill vs texrect)
 #   F3D.cpp + F3DEX2.cpp: unmasked gSPSegment (Goemon uses F3DEX / F3D_MoveWord)
 #   gSP.cpp: RT64EX_OnMatrix / OnVertices / OnDecision (cull / branch-Z);
 #            16:9 scales the combined projection's X column by 3/4 once
@@ -28,7 +28,7 @@
 #   GraphicsDrawer.cpp/.h: _maxYKnown so pass 2 does not CPU-walk every
 #            triangle just to measure buffer height. drawRect / drawTexturedRect
 #            call RT64EX_AdjustRect (stretch full-width and same-height slices,
-#            center the rest) after UVs are built.
+#            center the rest; intro 2D still texrects stay 4:3) after UVs.
 #
 # gEX* ENABLE / SETREFRESHRATE / MATRIXGROUP / POPMATRIXGROUP and the
 # interpolator live in switch/gliden64_rt64ex.cpp, not in this patch.
@@ -352,7 +352,7 @@ index 9f7796f..82c5611 100644
  		}
  	}
  
-+	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y);
++	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, false);
 +	m_rect[2].x = m_rect[0].x;
 +	m_rect[3].x = m_rect[1].x;
 +
@@ -364,7 +364,7 @@ index 9f7796f..82c5611 100644
  		}
  	}
  
-+	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y);
++	RT64EX_AdjustRect(m_rect[0].x, m_rect[1].x, m_rect[0].y, m_rect[2].y, true);
 +	m_rect[2].x = m_rect[0].x;
 +	m_rect[3].x = m_rect[1].x;
 +
@@ -395,11 +395,20 @@ index b66c782..b159fcc 100644
  		GBI.cmd[RSP.cmd](RSP.w0, RSP.w1);
  		RSP_CheckDLCounter();
  	}
+@@ -121,6 +122,7 @@ void RSP_ProcessDList()
+ 		RSP.infloop = false;
+ 		RSP.halt = false;
+ 	} else {
++		RT64EX_OnProcessDList();
+ 		if (*REG.VI_ORIGIN != VI.lastOrigin) {
+ 			VI_UpdateSize();
+ 			dwnd().updateScale();
+ 		}
 diff --git a/src/RSP.h b/src/RSP.h
 index bf3ba27..cf3d805 100644
 --- a/src/RSP.h
 +++ b/src/RSP.h
-@@ -22,7 +22,18 @@ extern RSPInfo RSP;
+@@ -22,7 +22,19 @@ extern RSPInfo RSP;
  extern u32 DepthClearColor;
  extern u32 rectDepthBufferCopyFrame;
  
@@ -411,7 +420,8 @@ index bf3ba27..cf3d805 100644
 +void RT64EX_OnMatrix(u32 address, u8 param, f32 mtx[4][4]);
 +void RT64EX_OnVertices(u32 address, u32 size);
 +void RT64EX_OnCommand(u32 w0, u32 w1);
-+void RT64EX_AdjustRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry);
++void RT64EX_OnProcessDList();
++void RT64EX_AdjustRect(f32 &ulx, f32 &lrx, f32 uly, f32 lry, bool textured);
 +// A culling or branch decision taken on transformed vertices (G_CULLDL, G_BRANCH_Z/W).
 +bool RT64EX_OnDecision(bool taken);
 +// Skip the CPU triangle walk that only measures buffer height once the main FB is full (GraphicsDrawer.cpp).
