@@ -1,5 +1,6 @@
 #include "nx_bindings.h"
 
+#include "goemon_config.h"
 #include "recomp_input.h"
 
 #include <array>
@@ -138,6 +139,11 @@ Source rstick_dir(const NxPad &pad) {
     return pad.ry > 0.0f ? Source::RStickUp : Source::RStickDown;
 }
 
+bool is_rstick_dir(Source source) {
+    return source == Source::RStickLeft || source == Source::RStickRight ||
+           source == Source::RStickUp || source == Source::RStickDown;
+}
+
 bool source_active(Source source, const NxPad &pad) {
     const uint8_t id = static_cast<uint8_t>(source);
     if (id >= static_cast<uint8_t>(Source::Count)) {
@@ -198,10 +204,15 @@ const char *nx::bindings::key(Button button, int slot) {
 }
 
 uint16_t nx::bindings::to_n64_buttons(const NxPad &pad) {
+    const bool analog_cam = goemon64::get_analog_cam_mode() == goemon64::AnalogCamMode::On;
     uint16_t buttons = 0;
     for (int i = 0; i < kButtonCount; i++) {
         for (int slot = 0; slot < kSlots; slot++) {
             const auto source = static_cast<Source>(table[i][slot].load(std::memory_order_relaxed));
+            // Analog Camera On: right stick orbits; leave the table saved.
+            if (analog_cam && is_rstick_dir(source)) {
+                continue;
+            }
             if (source_active(source, pad)) {
                 buttons |= kN64Bits[i];
             }

@@ -123,10 +123,13 @@ Launching from the Album (applet mode) only gets about 400 MB. This port allocat
 SDL reports face buttons by position, not by the label printed on the controller.
 The south button (labeled **B**) is N64 A, and the west button (labeled **Y**) is N64 B.
 Switch A and X have no N64 face button in the default map.
-Pad 0 always reports connected. The table is the default; remap on the **Controls** tab
+Pad 0 always reports connected. The table is the default; remap on the **Controller bindings** tab
 in NX Options. NX Options always uses printed **A** to confirm and **B** to go back,
-independent of the game map. **R** is still **R** or **ZR** by default; C buttons stay on
-the right stick until rebound.
+independent of the game map. **R** is still **R** or **ZR** by default.
+
+**Analog Camera** Off (the default): C stays on the right stick as in the table. On: the right
+stick orbits the camera; C mapped to the right analog is ignored. C on a button (D-Pad or
+anywhere else) still does magic, character, weapon, and map.
 
 | Switch | N64 | In Goemon |
 |---|---|---|
@@ -146,7 +149,7 @@ the right stick until rebound.
 
 Press **Minus and Plus** together while playing to open **NX Options**. Plus alone still
 pauses and does not open the menu. Printed **A** confirms and **B** backs out, then closes.
-**L** / **R** switch between the **Settings** and **Controls** tabs. Help / Quit / Restart /
+**L** / **R** switch between the **Settings** and **Controller bindings** tabs. Help / Quit / Restart /
 Close sit on the top bar. Restart is enabled when the homebrew loader supports
 `envSetNextLoad` (title override from the Homebrew Menu does). The game keeps running
 (audio included); only the pad is held.
@@ -163,9 +166,9 @@ internal resolution apply on the next start (Restart in the menu, or HOME and re
 | **Controls** | Targeting mode, camera invert, analog camera, rumble |
 | **Menu** | Orange or gray theme, opacity, size |
 
-The table is the **Settings** tab. The **Controls** tab remaps each N64 button to one or
+The table is the **Settings** tab. The **Controller bindings** tab remaps each N64 button to one or
 two Switch sources (printed labels) and has Reset to Default; it is not the Settings
-**Controls** section above.
+**Controls** section above. **Invert Analog Camera** only inverts the analog orbit, not vanilla R+C.
 
 The game still ticks at its original **30 fps**. **Frame Rate 60** (the default) interpolates an
 extra picture between ticks so motion looks like 60; **30** is the original rate, one picture
@@ -176,12 +179,6 @@ rotation, and skeleton bones), so the 3D world (buildings, street, walls, props)
 moving in it advance at 60 fps. The distant parallax background is drawn from texture coordinates
 baked at the game tick, so that one 2D layer can still step at 30 fps while the 3D scene pans
 smoothly.
-
-## Backlog
-
-Planned work, in no particular order:
-
-- Optional: right analog stick moves the camera
 
 ## Building
 

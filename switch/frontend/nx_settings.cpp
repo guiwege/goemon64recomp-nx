@@ -52,7 +52,10 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Controls", "targeting_mode", "Targeting Mode",
      "Switch: tap Z to lock on, tap again to release. Hold: hold Z to keep the lock.", 0, {"Switch", "Hold"}},
     {"Controls", "invert_camera", "Invert Camera", "Inverts the third person camera controls.", 2, INVERT},
-    {"Controls", "analog_camera", "Analog Camera", "Right stick moves the camera.", 0, OFF_ON},
+    {"Controls", "analog_camera", "Analog Camera",
+     "On: the right stick orbits the camera. Off: original C-buttons on the right stick. "
+     "While On, C mapped to the right analog is ignored; invert is Invert Analog Camera.",
+     0, OFF_ON},
     {"Controls", "invert_analog_camera", "Invert Analog Camera", "Inverts the right stick camera.", 0, INVERT},
     {"Controls", "rumble", "Rumble", "Rumble strength.", 25, {}, 0, 100, 5, false, "%"},
     {"Menu", "menu_theme", "Menu Theme", "Colors of this menu: orange or gray.", 0, {"Orange", "Gray"}},

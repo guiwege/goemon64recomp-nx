@@ -80,8 +80,8 @@ void reset();
 // nx_options.txt key for this slot ("map_a", "map_a_2", ...).
 const char *key(Button button, int slot);
 
-// A slot fires its N64 bit when its source is held. C-* come from the right
-// stick only while that slot is still RStick*. Analog camera does not use this.
+// A slot fires its N64 bit when its source is held. Analog Camera On skips
+// RStickLeft/Right/Up/Down (click still fires). Off keeps C on the stick.
 uint16_t to_n64_buttons(const NxPad &pad);
 
 } // namespace nx::bindings

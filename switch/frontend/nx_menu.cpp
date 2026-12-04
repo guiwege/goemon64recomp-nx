@@ -4,7 +4,7 @@
 // pad: the game sees a neutral pad (input.cpp) until every button is released
 // after closing. Nothing touches GL before the menu or the FPS counter is first
 // shown.
-// Layout after the HarbourMasters ports' menus: the Settings and Controls tabs
+// Layout after the HarbourMasters ports' menus: the Settings and Controller bindings tabs
 // and the Help, Quit, Restart and Close buttons on top, the sections on the left,
 // the rows of the chosen section on the right (widgets: nx_menu_widgets.cpp).
 #include "nx_menu.h"
@@ -55,10 +55,10 @@ using nx::menu::Theme;
 
 constexpr int SETTING_COUNT = static_cast<int>(Setting::Count);
 enum Tab { TAB_SETTINGS, TAB_CONTROLS, TAB_COUNT };
-constexpr const char *TAB_NAMES[TAB_COUNT] = {"Settings", "Controls"};
+constexpr const char *TAB_NAMES[TAB_COUNT] = {"Settings", "Controller bindings"};
 constexpr Icon ICONS[] = {Icon::Help, Icon::Quit, Icon::Restart, Icon::Close};
 constexpr int ICON_COUNT = static_cast<int>(std::size(ICONS));
-// Last Controls row; bind rows are 0 .. kButtonCount-1 (not Setting indices).
+// Last Controller bindings row; bind rows are 0 .. kButtonCount-1 (not Setting indices).
 constexpr int CONTROLS_RESET_ROW = nx::bindings::kButtonCount;
 constexpr uint64_t LISTEN_TIMEOUT_MS = 5000;
 
@@ -501,7 +501,7 @@ void switch_tab(int direction) {
 }
 
 // Left on a row that has no value to move (a checkbox) goes back to the sections, as in the
-// HarbourMasters menus; otherwise left and right change the value. On Controls, left/right
+// HarbourMasters menus; otherwise left and right change the value. On Controller bindings, left/right
 // pick the slot; left on slot 0 goes back to the sections.
 void adjust_row(int direction) {
     if (tab == TAB_CONTROLS) {

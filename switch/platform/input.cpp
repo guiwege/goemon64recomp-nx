@@ -101,7 +101,9 @@ void adopt_controller(SDL_GameController *pad) {
 int g_gyro_sensitivity = 0;
 int g_mouse_sensitivity = 0;
 int g_joystick_deadzone = 5;
-bool g_right_analog_suppressed = false;
+// Written by patches (Impact / scripted). Does not zero get_right_analog;
+// C-buttons mapped to RStick* are skipped in to_n64_buttons while Analog Camera is On.
+[[maybe_unused]] bool g_right_analog_suppressed = false;
 recomp::BackgroundInputMode g_background_input_mode = recomp::BackgroundInputMode::On;
 
 using input_mapping = std::array<recomp::InputField, recomp::bindings_per_input>;
@@ -190,7 +192,7 @@ bool recomp::get_n64_input(int controller_num, uint16_t *buttons_out, float *x_o
     } else {
         pad.buttons = start_filter.apply(pad.buttons, SDL_GetTicks64());
     }
-    // Table lookup: C-* come from the right stick only while that slot is RStick*.
+    // Table lookup. Analog Camera On skips RStick* direction slots.
     *buttons_out = nx::bindings::to_n64_buttons(pad);
     *x_out = pad.lx;
     *y_out = pad.ly;
@@ -263,10 +265,21 @@ void recomp::get_mouse_deltas(float *x, float *y) {
 void recomp::get_right_analog(float *x, float *y) {
     float rx = 0.0f;
     float ry = 0.0f;
-    if (!g_right_analog_suppressed && !goemon64nx_menu_owns_pad()) {
+    // Same as PC: suppress does not zero the raw stick. NX Options still does.
+    if (!goemon64nx_menu_owns_pad()) {
         const NxPad pad = copy_snapshot();
         rx = pad.rx;
         ry = pad.ry;
+        // Analog camera runs from the same game-thread hook as poll_inputs, but
+        // a zero snapshot still happens if this is called before the first
+        // osContStartReadData. Read SDL live as a fallback.
+        if (rx == 0.0f && ry == 0.0f) {
+            SDL_GameController *controller = current_controller.load();
+            if (controller != nullptr) {
+                rx = read_axis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
+                ry = -read_axis(controller, SDL_CONTROLLER_AXIS_RIGHTY);
+            }
+        }
     }
     if (x != nullptr) {
         *x = rx;
