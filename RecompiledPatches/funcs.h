@@ -4,7 +4,10 @@
 extern "C" {
 #endif
 
+void acam_rotate_in_place_00000454(uint8_t* rdram, recomp_context* ctx);
+void acam_sky_swap_000006E4(uint8_t* rdram, recomp_context* ctx);
 void func_80016C44_17844(uint8_t* rdram, recomp_context* ctx);
+void apply_analog_camera(uint8_t* rdram, recomp_context* ctx);
 void func_80018908_19508(uint8_t* rdram, recomp_context* ctx);
 void func_80018CA0_198A0(uint8_t* rdram, recomp_context* ctx);
 void func_80021740_22340(uint8_t* rdram, recomp_context* ctx);
@@ -16,6 +19,11 @@ void func_80022500_23100(uint8_t* rdram, recomp_context* ctx);
 void func_80021B98_22798(uint8_t* rdram, recomp_context* ctx);
 void func_80022348_22F48(uint8_t* rdram, recomp_context* ctx);
 void func_80022DF4_239F4(uint8_t* rdram, recomp_context* ctx);
+void update_analog_camera(uint8_t* rdram, recomp_context* ctx);
+void func_801CE3F0_58A300(uint8_t* rdram, recomp_context* ctx);
+void func_801F8644_5B4554(uint8_t* rdram, recomp_context* ctx);
+void func_802242DC_68DCBC(uint8_t* rdram, recomp_context* ctx);
+void func_8000F6E8_102E8(uint8_t* rdram, recomp_context* ctx);
 void recomp_on_init(uint8_t* rdram, recomp_context* ctx);
 void func_80004170_4D70(uint8_t* rdram, recomp_context* ctx);
 void func_800012FC_1EFC(uint8_t* rdram, recomp_context* ctx);
