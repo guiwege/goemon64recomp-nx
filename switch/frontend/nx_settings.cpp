@@ -1,5 +1,6 @@
 #include "nx_settings.h"
 
+#include "nx_bindings.h"
 #include "nx_log.hpp"
 
 #include <algorithm>
@@ -54,9 +55,6 @@ const nx::SettingInfo SETTINGS[COUNT] = {
     {"Controls", "analog_camera", "Analog Camera", "Right stick moves the camera.", 0, OFF_ON},
     {"Controls", "invert_analog_camera", "Invert Analog Camera", "Inverts the right stick camera.", 0, INVERT},
     {"Controls", "rumble", "Rumble", "Rumble strength.", 25, {}, 0, 100, 5, false, "%"},
-    {"Controls", "face_buttons", "Face Buttons",
-     "Flipped swaps jump and attack (B and Y) in the game. This menu does not follow this option.", 0,
-     {"Normal", "Flipped"}},
     {"Menu", "menu_theme", "Menu Theme", "Colors of this menu: orange or gray.", 0, {"Orange", "Gray"}},
     {"Menu", "menu_opacity", "Menu Opacity", "How much of the game shows through this menu: less is more.", 95,
      {}, 50, 100, 5, false, "%"},
@@ -110,16 +108,21 @@ int nx::at_startup(Setting setting) {
 }
 
 // "key = value" lines; unknown keys and malformed lines are skipped, out-of-range values clamped.
+// map_* is the remap table (defaults, then the file). face_buttons is read only to migrate
+// files that have no map_*: non-zero flips the default N64 A/B sources (printed B↔Y).
 void nx::load() {
     apply_defaults();
+    nx::bindings::reset();
     bool found = false;
+    bool saw_map = false;
+    int face_buttons = 0;
     if (FILE *file = std::fopen(SETTINGS_PATH, "r")) {
         found = true;
         char line[128];
         while (std::fgets(line, sizeof(line), file) != nullptr) {
             char key[64];
             char text[16];
-            if (std::sscanf(line, " %63[a-z_] = %15s", key, text) != 2) {
+            if (std::sscanf(line, " %63[a-z0-9_] = %15s", key, text) != 2) {
                 continue;
             }
             char *end = nullptr;
@@ -132,8 +135,35 @@ void nx::load() {
                     set(static_cast<Setting>(i), static_cast<int>(std::clamp(value, -1000L, 1000L)));
                 }
             }
+            if (std::strcmp(key, "face_buttons") == 0) {
+                face_buttons = static_cast<int>(value);
+            }
+            if (std::strncmp(key, "map_", 4) != 0) {
+                continue;
+            }
+            saw_map = true;
+            for (int b = 0; b < nx::bindings::kButtonCount; b++) {
+                for (int slot = 0; slot < nx::bindings::kSlots; slot++) {
+                    const auto button = static_cast<nx::bindings::Button>(b);
+                    if (std::strcmp(key, nx::bindings::key(button, slot)) != 0) {
+                        continue;
+                    }
+                    if (value >= 0 && value < static_cast<long>(nx::bindings::Source::Count)) {
+                        nx::bindings::set(button, slot, static_cast<nx::bindings::Source>(value));
+                    }
+                }
+            }
         }
         std::fclose(file);
+    }
+    if (!saw_map && face_buttons != 0) {
+        using nx::bindings::Button;
+        for (int slot = 0; slot < nx::bindings::kSlots; slot++) {
+            const nx::bindings::Source a = nx::bindings::default_source(Button::A, slot);
+            const nx::bindings::Source b = nx::bindings::default_source(Button::B, slot);
+            nx::bindings::set(Button::A, slot, b);
+            nx::bindings::set(Button::B, slot, a);
+        }
     }
     for (int i = 0; i < COUNT; i++) {
         startup_values[i] = values[i].load(std::memory_order_relaxed);
@@ -142,7 +172,7 @@ void nx::load() {
 }
 
 // Written next to the file, then renamed over it, so a full card or a power cut never leaves it truncated.
-// The SD card's FAT rename does not replace an existing file.
+// The SD card's FAT rename does not replace an existing file. Settings first, then map_*; face_buttons is not written.
 void nx::save() {
     const std::string temporary = std::string(SETTINGS_PATH) + ".tmp";
     FILE *file = std::fopen(temporary.c_str(), "w");
@@ -150,6 +180,13 @@ void nx::save() {
     for (int i = 0; written && i < COUNT; i++) {
         written = std::fprintf(file, "%s = %d\n", SETTINGS[i].key,
                                values[i].load(std::memory_order_relaxed)) > 0;
+    }
+    for (int b = 0; written && b < nx::bindings::kButtonCount; b++) {
+        for (int slot = 0; written && slot < nx::bindings::kSlots; slot++) {
+            const auto button = static_cast<nx::bindings::Button>(b);
+            written = std::fprintf(file, "%s = %d\n", nx::bindings::key(button, slot),
+                                   static_cast<int>(nx::bindings::get(button, slot))) > 0;
+        }
     }
     if (file != nullptr && std::fclose(file) != 0) {
         written = false;

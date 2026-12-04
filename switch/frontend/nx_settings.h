@@ -21,7 +21,6 @@ enum class Setting {
     AnalogCamera,
     InvertAnalogCamera,
     Rumble,
-    FaceButtons,
     MenuTheme,
     MenuOpacity,
     MenuSize,

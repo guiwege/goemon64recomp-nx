@@ -4,16 +4,18 @@
 // pad: the game sees a neutral pad (input.cpp) until every button is released
 // after closing. Nothing touches GL before the menu or the FPS counter is first
 // shown.
-// Layout after the HarbourMasters ports' menus: the Settings tab and the Help,
-// Quit, Restart and Close buttons on top, the sections on the left, the rows of
-// the chosen section on the right (widgets: nx_menu_widgets.cpp).
+// Layout after the HarbourMasters ports' menus: the Settings and Controls tabs
+// and the Help, Quit, Restart and Close buttons on top, the sections on the left,
+// the rows of the chosen section on the right (widgets: nx_menu_widgets.cpp).
 #include "nx_menu.h"
 
 #include "input.hpp"
+#include "nx_bindings.h"
 #include "nx_log.hpp"
 #include "nx_menu_widgets.h"
 #include "nx_pad.hpp"
 #include "nx_settings.h"
+#include "recomp_input.h"
 
 #include <algorithm>
 #include <atomic>
@@ -52,10 +54,13 @@ using nx::menu::Icon;
 using nx::menu::Theme;
 
 constexpr int SETTING_COUNT = static_cast<int>(Setting::Count);
-enum Tab { TAB_SETTINGS, TAB_COUNT };
-constexpr const char *TAB_NAMES[TAB_COUNT] = {"Settings"};
+enum Tab { TAB_SETTINGS, TAB_CONTROLS, TAB_COUNT };
+constexpr const char *TAB_NAMES[TAB_COUNT] = {"Settings", "Controls"};
 constexpr Icon ICONS[] = {Icon::Help, Icon::Quit, Icon::Restart, Icon::Close};
 constexpr int ICON_COUNT = static_cast<int>(std::size(ICONS));
+// Last Controls row; bind rows are 0 .. kButtonCount-1 (not Setting indices).
+constexpr int CONTROLS_RESET_ROW = nx::bindings::kButtonCount;
+constexpr uint64_t LISTEN_TIMEOUT_MS = 5000;
 
 constexpr uint32_t TOGGLE = NX_MINUS | NX_PLUS;
 constexpr uint32_t DIRECTIONS = NX_UP | NX_DOWN | NX_LEFT | NX_RIGHT;
@@ -84,7 +89,7 @@ enum class Widget { Text, Checkbox, Choice, Slider };
 
 std::atomic<bool> owns_pad{false};
 bool is_open = false;
-// Closed, but the pad stays away from the game until every button is up, so Y, - or + do not leak into it.
+// Closed, but the pad stays away from the game until every button is up, so B, - or + do not leak into it.
 bool release_pending = false;
 bool changed = false;
 bool scroll_to_selection = false;
@@ -106,6 +111,19 @@ ImVec2 choice_box_max{};
 uint32_t previous_buttons = 0;
 uint32_t stick_direction = 0;
 uint64_t repeat_at = 0;
+// Listen is not a Modal: L/R, D-Pad and printed B must not navigate while a
+// Switch source is being assigned. Minus+Plus is handled before this.
+bool listening = false;
+bool listen_armed = false;
+int listen_row = -1;
+int listen_slot = 0;
+uint64_t listen_deadline_ms = 0;
+int control_slot[nx::bindings::kButtonCount] = {};
+std::string controls_description;
+
+static_assert(static_cast<int>(recomp::GameInput::DPAD_RIGHT) -
+                  static_cast<int>(recomp::GameInput::A) + 1 ==
+              nx::bindings::kButtonCount);
 
 enum class ImGuiState { NotStarted, Ready, Failed };
 ImGuiState imgui_state = ImGuiState::NotStarted;
@@ -142,7 +160,10 @@ bool can_restart() {
     return goemon64nx_program_path != nullptr && goemon64nx_program_path[0] != '\0' && envHasNextLoad();
 }
 
-const char *row_section(int row) {
+const char *row_section(int which_tab, int row) {
+    if (which_tab == TAB_CONTROLS) {
+        return "Buttons";
+    }
     return nx::info(static_cast<Setting>(row)).section;
 }
 
@@ -157,7 +178,7 @@ std::string section_key() {
 std::vector<int> section_rows() {
     std::vector<int> rows;
     for (int row : tab_rows[tab]) {
-        if (std::strcmp(row_section(row), current_section()) == 0) {
+        if (std::strcmp(row_section(tab, row), current_section()) == 0) {
             rows.push_back(row);
         }
     }
@@ -171,10 +192,14 @@ void build_tabs() {
     for (int i = 0; i < SETTING_COUNT; i++) {
         tab_rows[TAB_SETTINGS].push_back(i);
     }
+    for (int i = 0; i < nx::bindings::kButtonCount; i++) {
+        tab_rows[TAB_CONTROLS].push_back(i);
+    }
+    tab_rows[TAB_CONTROLS].push_back(CONTROLS_RESET_ROW);
     for (int i = 0; i < TAB_COUNT; i++) {
         tab_sections[i].clear();
         for (int row : tab_rows[i]) {
-            const char *section = row_section(row);
+            const char *section = row_section(i, row);
             const auto same = [&](const char *other) { return std::strcmp(other, section) == 0; };
             if (std::none_of(tab_sections[i].begin(), tab_sections[i].end(), same)) {
                 tab_sections[i].push_back(section);
@@ -222,6 +247,22 @@ uint32_t menu_buttons(const NxPad &pad) {
     return pad.buttons | stick_direction;
 }
 
+void cancel_listen() {
+    listening = false;
+    listen_armed = false;
+    listen_row = -1;
+    repeat_at = UINT64_MAX;
+}
+
+void begin_listen() {
+    listening = true;
+    listen_armed = false;
+    listen_row = selected;
+    listen_slot = control_slot[selected];
+    listen_deadline_ms = SDL_GetTicks64() + LISTEN_TIMEOUT_MS;
+    repeat_at = UINT64_MAX;
+}
+
 void open_menu() {
     build_tabs();
     is_open = true;
@@ -229,6 +270,7 @@ void open_menu() {
     release_pending = false;
     changed = false;
     modal = Modal::None;
+    cancel_listen();
     if (zone == Zone::Toolbar) {
         zone = Zone::Sidebar;
     }
@@ -239,6 +281,7 @@ void close_menu() {
     is_open = false;
     release_pending = true;
     modal = Modal::None;
+    cancel_listen();
     save_changes();
 }
 
@@ -253,6 +296,9 @@ bool is_switch(const nx::SettingInfo &info) {
 }
 
 Widget row_widget(int row) {
+    if (tab == TAB_CONTROLS) {
+        return Widget::Text;
+    }
     const nx::SettingInfo &info = nx::info(static_cast<Setting>(row));
     if (info.choices.size() == 0) {
         return Widget::Slider;
@@ -260,7 +306,39 @@ Widget row_widget(int row) {
     return is_switch(info) ? Widget::Checkbox : Widget::Choice;
 }
 
+std::string bind_value_text(int row) {
+    using nx::bindings::Source;
+    if (listening && row == listen_row) {
+        return "Press a Switch button...";
+    }
+    const auto button = static_cast<nx::bindings::Button>(row);
+    const Source first = nx::bindings::get(button, 0);
+    const Source second = nx::bindings::get(button, 1);
+    const char *name0 = nx::bindings::name(first);
+    const char *name1 = nx::bindings::name(second);
+    const bool focused = zone == Zone::Content && row == selected;
+    if (focused) {
+        if (control_slot[row] == 0) {
+            return std::string("[") + name0 + "] / " + name1;
+        }
+        return std::string(name0) + " / [" + name1 + "]";
+    }
+    if (first == Source::None && second == Source::None) {
+        return "—";
+    }
+    if (second == Source::None) {
+        return name0;
+    }
+    if (first == Source::None) {
+        return std::string(name0) + " / " + name1;
+    }
+    return std::string(name0) + " / " + name1;
+}
+
 std::string value_text(int row) {
+    if (tab == TAB_CONTROLS) {
+        return row == CONTROLS_RESET_ROW ? std::string() : bind_value_text(row);
+    }
     const Setting setting = static_cast<Setting>(row);
     const nx::SettingInfo &info = nx::info(setting);
     const int value = nx::get(setting);
@@ -290,19 +368,41 @@ std::vector<const char *> row_choices(int row, int *current) {
 }
 
 bool restart_pending(int row) {
+    if (tab == TAB_CONTROLS) {
+        return false;
+    }
     const Setting setting = static_cast<Setting>(row);
     return nx::info(setting).needs_restart && nx::get(setting) != nx::at_startup(setting);
 }
 
 bool applies_at_restart(int row) {
+    if (tab == TAB_CONTROLS) {
+        return false;
+    }
     return nx::info(static_cast<Setting>(row)).needs_restart;
 }
 
+recomp::GameInput controls_input(int row) {
+    return static_cast<recomp::GameInput>(static_cast<int>(recomp::GameInput::A) + row);
+}
+
 const char *row_label(int row) {
+    if (tab == TAB_CONTROLS) {
+        return row == CONTROLS_RESET_ROW ? "Reset to Default"
+                                         : recomp::get_input_name(controls_input(row)).c_str();
+    }
     return nx::info(static_cast<Setting>(row)).label;
 }
 
 const char *row_description(int row) {
+    if (tab == TAB_CONTROLS) {
+        if (row == CONTROLS_RESET_ROW) {
+            return "Restores the default Switch buttons for every N64 input.";
+        }
+        controls_description = recomp::get_input_name(controls_input(row)) + ". " +
+                               recomp::get_input_description(controls_input(row));
+        return controls_description.c_str();
+    }
     return nx::info(static_cast<Setting>(row)).description;
 }
 
@@ -325,9 +425,9 @@ const char *icon_description(Icon which) {
     return "";
 }
 
-// B cycles through the values and toggles; left/right stop at the ends of a number range.
+// A cycles through the values and toggles; left/right stop at the ends of a number range.
 void change_selected(int direction, bool wrap) {
-    if (selected < 0) {
+    if (tab == TAB_CONTROLS || selected < 0) {
         return;
     }
     const Setting setting = static_cast<Setting>(selected);
@@ -401,8 +501,23 @@ void switch_tab(int direction) {
 }
 
 // Left on a row that has no value to move (a checkbox) goes back to the sections, as in the
-// HarbourMasters menus; otherwise left and right change the value.
+// HarbourMasters menus; otherwise left and right change the value. On Controls, left/right
+// pick the slot; left on slot 0 goes back to the sections.
 void adjust_row(int direction) {
+    if (tab == TAB_CONTROLS) {
+        if (selected >= 0 && selected < nx::bindings::kButtonCount) {
+            if (direction > 0) {
+                control_slot[selected] = 1;
+            } else if (control_slot[selected] != 0) {
+                control_slot[selected] = 0;
+            } else {
+                zone = Zone::Sidebar;
+            }
+        } else if (direction < 0) {
+            zone = Zone::Sidebar;
+        }
+        return;
+    }
     const Widget widget = row_widget(selected);
     if (widget == Widget::Choice || widget == Widget::Slider) {
         change_selected(direction, false);
@@ -412,6 +527,15 @@ void adjust_row(int direction) {
 }
 
 void activate_row() {
+    if (tab == TAB_CONTROLS) {
+        if (selected == CONTROLS_RESET_ROW) {
+            nx::bindings::reset();
+            changed = true;
+        } else if (selected >= 0 && selected < nx::bindings::kButtonCount) {
+            begin_listen();
+        }
+        return;
+    }
     switch (row_widget(selected)) {
         case Widget::Choice:
             choice_items = row_choices(selected, &choice_index);
@@ -455,14 +579,14 @@ void press_icon() {
 void handle_modal(uint32_t actions) {
     switch (modal) {
         case Modal::Help:
-            if (actions & (NX_CONFIRM | NX_CANCEL)) {
+            if (actions & (NX_MENU_CONFIRM | NX_MENU_CANCEL)) {
                 modal = Modal::None;
             }
             break;
         case Modal::Confirm:
-            if (actions & NX_CANCEL) {
+            if (actions & NX_MENU_CANCEL) {
                 modal = Modal::None;
-            } else if ((actions & NX_CONFIRM) && (!confirm_restart || can_restart())) {
+            } else if ((actions & NX_MENU_CONFIRM) && (!confirm_restart || can_restart())) {
                 leave_game(confirm_restart);
             }
             break;
@@ -474,11 +598,11 @@ void handle_modal(uint32_t actions) {
             if (actions & NX_DOWN) {
                 choice_index = std::min(last, choice_index + 1);
             }
-            if (actions & NX_CONFIRM) {
+            if (actions & NX_MENU_CONFIRM) {
                 apply_choice();
                 modal = Modal::None;
             }
-            if (actions & NX_CANCEL) {
+            if (actions & NX_MENU_CANCEL) {
                 modal = Modal::None;
             }
             break;
@@ -495,18 +619,18 @@ void handle_zone_input(uint32_t pressed, uint32_t actions) {
     }
     switch (zone) {
         case Zone::Sidebar:
-            if (actions & NX_CANCEL) {
+            if (actions & NX_MENU_CANCEL) {
                 close_menu();
             } else if (actions & NX_UP) {
                 move_section(-1);
             } else if (actions & NX_DOWN) {
                 move_section(1);
-            } else if (actions & (NX_RIGHT | NX_CONFIRM)) {
+            } else if (actions & (NX_RIGHT | NX_MENU_CONFIRM)) {
                 enter_content();
             }
             break;
         case Zone::Content:
-            if (actions & NX_CANCEL) {
+            if (actions & NX_MENU_CANCEL) {
                 zone = Zone::Sidebar;
             } else if (actions & NX_UP) {
                 move_selection(-1);
@@ -516,18 +640,18 @@ void handle_zone_input(uint32_t pressed, uint32_t actions) {
                 adjust_row(-1);
             } else if (actions & NX_RIGHT) {
                 adjust_row(1);
-            } else if (actions & NX_CONFIRM) {
+            } else if (actions & NX_MENU_CONFIRM) {
                 activate_row();
             }
             break;
         case Zone::Toolbar:
-            if (actions & (NX_CANCEL | NX_DOWN)) {
+            if (actions & (NX_MENU_CANCEL | NX_DOWN)) {
                 zone = Zone::Sidebar;
             } else if (actions & NX_LEFT) {
                 icon = std::max(0, icon - 1);
             } else if (actions & NX_RIGHT) {
                 icon = std::min(ICON_COUNT - 1, icon + 1);
-            } else if (actions & NX_CONFIRM) {
+            } else if (actions & NX_MENU_CONFIRM) {
                 press_icon();
             }
             break;
@@ -542,6 +666,71 @@ void handle_zone(uint32_t pressed, uint32_t actions) {
     if (zone != before) {
         repeat_at = UINT64_MAX;
     }
+}
+
+bool listen_idle(const NxPad &pad) {
+    return pad.buttons == 0 && std::fabs(pad.rx) < nx::bindings::kRStickThreshold &&
+           std::fabs(pad.ry) < nx::bindings::kRStickThreshold;
+}
+
+// First bindable source on the raw pad. Digital (including stick clicks) wins over
+// R-stick tilt. Minus is not bindable — it cancels listen.
+nx::bindings::Source bindable_source(const NxPad &pad) {
+    using nx::bindings::Source;
+    static constexpr struct {
+        Source source;
+        uint32_t bit;
+    } kDigital[] = {
+        {Source::South, NX_A},
+        {Source::East, NX_B},
+        {Source::West, NX_X},
+        {Source::North, NX_Y},
+        {Source::L, NX_L},
+        {Source::R, NX_R},
+        {Source::ZL, NX_ZL},
+        {Source::ZR, NX_ZR},
+        {Source::Plus, NX_PLUS},
+        {Source::DPadUp, NX_UP},
+        {Source::DPadDown, NX_DOWN},
+        {Source::DPadLeft, NX_LEFT},
+        {Source::DPadRight, NX_RIGHT},
+        {Source::LStick, NX_LSTICK},
+        {Source::RStick, NX_RSTICK},
+    };
+    for (const auto &entry : kDigital) {
+        if (pad.buttons & entry.bit) {
+            return entry.source;
+        }
+    }
+    const float ax = std::fabs(pad.rx);
+    const float ay = std::fabs(pad.ry);
+    if (ax < nx::bindings::kRStickThreshold && ay < nx::bindings::kRStickThreshold) {
+        return Source::None;
+    }
+    if (ax >= ay) {
+        return pad.rx < 0.0f ? Source::RStickLeft : Source::RStickRight;
+    }
+    return pad.ry > 0.0f ? Source::RStickUp : Source::RStickDown;
+}
+
+void handle_listen(const NxPad &pad, uint64_t now) {
+    if ((pad.buttons & NX_MINUS) != 0 || now >= listen_deadline_ms) {
+        cancel_listen();
+        return;
+    }
+    if (!listen_armed) {
+        if (listen_idle(pad)) {
+            listen_armed = true;
+        }
+        return;
+    }
+    const nx::bindings::Source source = bindable_source(pad);
+    if (source == nx::bindings::Source::None) {
+        return;
+    }
+    nx::bindings::set(static_cast<nx::bindings::Button>(listen_row), listen_slot, source);
+    changed = true;
+    cancel_listen();
 }
 
 void update_input(uint64_t now) {
@@ -561,6 +750,10 @@ void update_input(uint64_t now) {
             release_pending = false;
             owns_pad.store(false, std::memory_order_relaxed);
         }
+        return;
+    }
+    if (listening) {
+        handle_listen(pad, now);
         return;
     }
 
@@ -804,10 +997,13 @@ void draw_footer(const Theme &theme) {
         ImGui::TextUnformatted("* Applies the next time the game starts.");
         ImGui::PopStyleColor();
     }
-    const char *hint = zone == Zone::Sidebar ? "Up/Down Section B Open L/R Tab Y Close"
+    const char *hint = listening ? "Press a button  - Cancel"
+                       : zone == Zone::Sidebar ? "Up/Down Section A Open L/R Tab B Close"
                        : zone == Zone::Content
-                           ? "Up/Down Select Left/Right Change B Toggle or choose Y Back"
-                           : "Left/Right Choose B Select Y Back";
+                           ? (tab == TAB_CONTROLS
+                                  ? "Up/Down Select Left/Right Slot A Bind B Back"
+                                  : "Up/Down Select Left/Right Change A Toggle or choose B Back")
+                           : "Left/Right Choose A Select B Back";
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y -
                          ImGui::GetTextLineHeight());
     ImGui::PushStyleColor(ImGuiCol_Text, theme.text_dim);
@@ -827,23 +1023,23 @@ void draw_modal(ImVec2 screen, const Theme &theme) {
                 nx::menu::dialog(draw, screen, "Restart Game",
                                  {"The homebrew loader that started the game",
                                   "cannot start it again: use Quit Game."},
-                                 "Y Back", theme);
+                                 "B Back", theme);
             } else {
                 nx::menu::dialog(
                     draw, screen, confirm_restart ? "Restart the game?" : "Quit the game?",
                     {confirm_restart ? "It closes and starts again, applying display settings."
                                      : "It closes and returns to the homebrew menu.",
                      "Progress since your last save is lost."},
-                    "B Yes Y No", theme);
+                    "A Yes B No", theme);
             }
             break;
         case Modal::Help:
             nx::menu::dialog(draw, screen, "Buttons",
                              {"- and + Open or close this menu", "L / R Previous or next tab",
-                              "Up / Down Section, then setting", "B Open, toggle, choose",
-                              "Left / Right Change a value", "Y Back, then close",
+                              "Up / Down Section, then setting", "A Open, toggle, choose",
+                              "Left / Right Change a value", "B Back, then close",
                               "Up on the first section reaches these buttons."},
-                             "B or Y Close", theme);
+                             "A or B Close", theme);
             break;
         case Modal::None:
             break;
@@ -958,6 +1154,7 @@ void goemon64nx_menu_on_swap(int width, int height) {
         // A menu nobody can see must not keep the pad from the game.
         is_open = false;
         release_pending = false;
+        cancel_listen();
         owns_pad.store(false, std::memory_order_relaxed);
         return;
     }

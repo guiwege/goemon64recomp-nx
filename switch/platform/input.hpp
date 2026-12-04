@@ -14,7 +14,7 @@ void input_open_existing();
 // SDL_CONTROLLERDEVICEADDED / REMOVED on the gfx thread (owns the event queue).
 void input_handle_event(const SDL_Event &event);
 
-// Raw SDL pad (no Start filter, no FaceButtons swap) for NX Options on the gfx thread.
+// Raw SDL pad (no Start filter) for NX Options on the gfx thread.
 void input_read_pad(NxPad *pad);
 
 } // namespace goemon64

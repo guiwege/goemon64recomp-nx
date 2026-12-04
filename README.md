@@ -122,9 +122,11 @@ Launching from the Album (applet mode) only gets about 400 MB. This port allocat
 
 SDL reports face buttons by position, not by the label printed on the controller.
 The south button (labeled **B**) is N64 A, and the west button (labeled **Y**) is N64 B.
-Switch A and X have no N64 face button.
-Pad 0 always reports connected. **Face Buttons** in NX Options swaps B and Y (jump and
-attack) **in the game only**; NX Options keeps **B** to confirm and **Y** to go back.
+Switch A and X have no N64 face button in the default map.
+Pad 0 always reports connected. The table is the default; remap on the **Controls** tab
+in NX Options. NX Options always uses printed **A** to confirm and **B** to go back,
+independent of the game map. **R** is still **R** or **ZR** by default; C buttons stay on
+the right stick until rebound.
 
 | Switch | N64 | In Goemon |
 |---|---|---|
@@ -143,7 +145,8 @@ attack) **in the game only**; NX Options keeps **B** to confirm and **Y** to go 
 ## Options
 
 Press **Minus and Plus** together while playing to open **NX Options**. Plus alone still
-pauses and does not open the menu. **B** confirms and **Y** backs out, then closes. Help / Quit / Restart /
+pauses and does not open the menu. Printed **A** confirms and **B** backs out, then closes.
+**L** / **R** switch between the **Settings** and **Controls** tabs. Help / Quit / Restart /
 Close sit on the top bar. Restart is enabled when the homebrew loader supports
 `envSetNextLoad` (title override from the Homebrew Menu does). The game keeps running
 (audio included); only the pad is held.
@@ -157,8 +160,12 @@ internal resolution apply on the next start (Restart in the menu, or HOME and re
 | **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times) |
 | **Audio** | Master, music, and sound-effect volumes |
 | **Performance** | Clock profile: Console Default, Docked GPU in Handheld (768 MHz GPU, the default), Horizon OC Docked Clocks, CPU Boost (1785 MHz, needs [Horizon OC](https://github.com/Horizon-OC/Horizon-OC)) |
-| **Controls** | Targeting mode, camera invert, analog camera, rumble, Face Buttons |
+| **Controls** | Targeting mode, camera invert, analog camera, rumble |
 | **Menu** | Orange or gray theme, opacity, size |
+
+The table is the **Settings** tab. The **Controls** tab remaps each N64 button to one or
+two Switch sources (printed labels) and has Reset to Default; it is not the Settings
+**Controls** section above.
 
 The game still ticks at its original **30 fps**. **Frame Rate 60** (the default) interpolates an
 extra picture between ticks so motion looks like 60; **30** is the original rate, one picture
@@ -174,7 +181,6 @@ smoothly.
 
 Planned work, in no particular order:
 
-- Allow controller remapping
 - Optional: right analog stick moves the camera
 
 ## Building
