@@ -30,12 +30,19 @@
 // which would leave yaw/pitch stuck at 0 forever on a slow or bursty hook.
 #define ACAM_FRAME_DT_US 33000u
 
+// Stick released and player idle (no buttons, left stick centered): hold the
+// orbit, then ease back into vanilla follow.
+#define ACAM_IDLE_US 2000000u
+#define ACAM_RETURN_US 1000000u
+
 static s16 g_analog_cam_yaw = 0;
 static s16 g_analog_cam_pitch = 0;
 static s32 g_acam_captured = 0;
 static f32 g_acam_dir_x = 0.0f;
 static f32 g_acam_dir_z = 0.0f;
 static s32 g_acam_last_map = -1;
+static u32 g_acam_last_activity_us = 0;
+static f32 g_acam_return = 0.0f;
 
 static Camera acam_basis_cam;
 static Camera acam_sky_cam;
@@ -72,10 +79,39 @@ static s32 acam_engaged(void) {
     return g_analog_cam_yaw != 0 || g_analog_cam_pitch != 0 || g_acam_captured;
 }
 
+// Standing still: no N64 buttons and the left stick is centered. Right-stick
+// orbit is not in this pad (Analog Camera On skips RStick* C-buttons).
+static s32 acam_player_idle(void) {
+    CONTROLLER_W *pad = &D_8008CCC0_8D8C0.controller[0];
+    return pad->button_held_down == 0 && pad->stick_magnitude == 0.0f;
+}
+
 static void acam_reset(void) {
     g_analog_cam_yaw = 0;
     g_analog_cam_pitch = 0;
     g_acam_captured = 0;
+    g_acam_last_activity_us = 0;
+    g_acam_return = 0.0f;
+}
+
+static void acam_blend_to_vanilla(Camera *rotated, const Camera *vanilla) {
+    f32 t = g_acam_return;
+    f32 u;
+
+    if (t <= 0.0f) {
+        return;
+    }
+    if (t > 1.0f) {
+        t = 1.0f;
+    }
+    t = t * t * (3.0f - 2.0f * t);
+    u = 1.0f - t;
+    rotated->position.x = rotated->position.x * u + vanilla->position.x * t;
+    rotated->position.y = rotated->position.y * u + vanilla->position.y * t;
+    rotated->position.z = rotated->position.z * u + vanilla->position.z * t;
+    rotated->look_at.x = rotated->look_at.x * u + vanilla->look_at.x * t;
+    rotated->look_at.y = rotated->look_at.y * u + vanilla->look_at.y * t;
+    rotated->look_at.z = rotated->look_at.z * u + vanilla->look_at.z * t;
 }
 
 // Drop UI/system cameras (bit-exact eye=(0,0,100), look_at=(0,0,0)).
@@ -140,8 +176,29 @@ void update_analog_camera(void) {
         input_y = -input_y;
     }
 
-    // Stick centered: keep yaw/pitch/capture so the orbit stays. Vanilla
-    // follow only resumes on Analog Camera Off or a map change (acam_reset).
+    if (input_x == 0.0f && input_y == 0.0f) {
+        if (!acam_player_idle()) {
+            // Walking or a button held: 2s idle does not start yet.
+            g_acam_last_activity_us = now_us;
+            g_acam_return = 0.0f;
+            return;
+        }
+        if (acam_engaged() && g_acam_last_activity_us != 0) {
+            u32 idle_us = now_us - g_acam_last_activity_us;
+            if (idle_us >= ACAM_IDLE_US) {
+                u32 return_us = idle_us - ACAM_IDLE_US;
+                if (return_us >= ACAM_RETURN_US) {
+                    acam_reset();
+                } else {
+                    g_acam_return = (f32)return_us * (1.0f / (f32)ACAM_RETURN_US);
+                }
+            }
+        }
+        return;
+    }
+
+    g_acam_last_activity_us = now_us;
+    g_acam_return = 0.0f;
 
     // Sensitivity is fixed at the Android default of 50.
     yaw_rate = (f32)ACAM_YAW_RATE_PER_S;
@@ -249,6 +306,7 @@ Camera *apply_analog_camera(Camera *cam) {
 
     memcpy(&rotated, cam, sizeof(Camera));
     acam_rotate_in_place(&rotated, 1);
+    acam_blend_to_vanilla(&rotated, cam);
     return &rotated;
 }
 
@@ -309,6 +367,7 @@ RECOMP_PATCH s32 func_801CE3F0_58A300(u8 *task, f32 speed) {
                 acam_is_gameplay_camera(real)) {
                 memcpy(&acam_basis_cam, real, sizeof(Camera));
                 acam_rotate_in_place(&acam_basis_cam, 1);
+                acam_blend_to_vanilla(&acam_basis_cam, real);
                 *(u32 *)(node + 0x2C) = (u32)&acam_basis_cam | (old_cam & ~0x8FFFFFFEu);
                 swapped = 1;
             }
@@ -357,6 +416,7 @@ static s32 acam_sky_swap(u32 *out_node, u32 *out_old) {
 
     memcpy(&acam_sky_cam, real, sizeof(Camera));
     acam_rotate_in_place(&acam_sky_cam, 1);
+    acam_blend_to_vanilla(&acam_sky_cam, real);
     *(u32 *)(node + 0x2C) = (u32)&acam_sky_cam | (old_cam & ~0x8FFFFFFEu);
 
     *out_node = node;
@@ -434,6 +494,7 @@ RECOMP_PATCH void func_8000F6E8_102E8(u32 sound_id, void *cam, u32 x, u32 z,
             acam_is_gameplay_camera(real)) {
             memcpy(&acam_audio_cam, real, sizeof(Camera));
             acam_rotate_in_place(&acam_audio_cam, 0);
+            acam_blend_to_vanilla(&acam_audio_cam, real);
             use_cam = &acam_audio_cam;
         }
     }

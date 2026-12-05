@@ -4,8 +4,9 @@
 extern "C" {
 #endif
 
-void acam_rotate_in_place_0000038C(uint8_t* rdram, recomp_context* ctx);
-void acam_sky_swap_0000061C(uint8_t* rdram, recomp_context* ctx);
+void acam_rotate_in_place_00000610(uint8_t* rdram, recomp_context* ctx);
+void acam_blend_to_vanilla_000008A0(uint8_t* rdram, recomp_context* ctx);
+void acam_sky_swap_00000990(uint8_t* rdram, recomp_context* ctx);
 void func_80016C44_17844(uint8_t* rdram, recomp_context* ctx);
 void apply_analog_camera(uint8_t* rdram, recomp_context* ctx);
 void func_80018908_19508(uint8_t* rdram, recomp_context* ctx);

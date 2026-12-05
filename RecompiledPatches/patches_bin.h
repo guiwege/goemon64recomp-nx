@@ -2,7 +2,7 @@
   extern "C" {
 #endif
 #include <stddef.h>
-extern const char mm_patches_bin[572240];
+extern const char mm_patches_bin[573648];
 extern const size_t mm_patches_bin_size;
 #ifdef __cplusplus
   }
