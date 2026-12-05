@@ -16,8 +16,6 @@ enum class Setting {
     MusicVolume,
     SoundVolume,
     ClockProfile,
-    TargetingMode,
-    InvertCamera,
     AnalogCamera,
     InvertAnalogCamera,
     Rumble,

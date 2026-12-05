@@ -18,6 +18,17 @@ and mods are not in this tree.
 **This repository and its releases do not contain a ROM or other game assets.** You supply
 the original USA cart dump.
 
+## Status
+
+The game itself runs very well on Switch: a better experience than the original N64
+hardware, in my opinion. That is with a **sys-clk** overclock (see
+[Performance](#performance-overclock)); **Clock Profile** in NX Options does not apply
+clocks yet, and there is likely room to optimize the game later.
+
+Known gaps that are still visible: the **opening logos** are still glitched; **Show FPS**
+does not overlay correctly at 30 fps; **Clock Profile** is a no-op. Details under
+[Known issues](#known-issues).
+
 ## What you need
 
 - **A Switch running custom firmware** (Atmosphère) with the Homebrew Menu.
@@ -154,16 +165,17 @@ Close sit on the top bar. Restart is enabled when the homebrew loader supports
 `envSetNextLoad` (title override from the Homebrew Menu does). The game keeps running
 (audio included); only the pad is held.
 
-Volumes, camera, targeting, rumble, clock profile, and frame rate apply at once. Aspect ratio and
+Volumes, analog camera, rumble, and frame rate apply at once. Aspect ratio and
 internal resolution apply on the next start (Restart in the menu, or HOME and relaunch).
+**Clock Profile does not apply clocks** (use sys-clk; [Known issues](#known-issues)).
 
 | Section | What you'll find there |
 |---|---|
 | **Display** | **4:3** (default, original framing with letterboxing) or **16:9** (wider field of view, no stretching); internal resolution **2×** (640×480, default) or **3×** (960×720); **Frame Rate** **60** (interpolated, default) or **30** (original) |
-| **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times) |
+| **Overlays** | Show FPS (presents per second, not game ticks; at 60 also shows pass 1 / pass 2 times). **Does not overlay correctly at Frame Rate 30** — see [Known issues](#known-issues) |
 | **Audio** | Master, music, and sound-effect volumes |
-| **Performance** | Clock profile: Console Default, Docked GPU in Handheld (768 MHz GPU, the default), Horizon OC Docked Clocks, CPU Boost (1785 MHz, needs [Horizon OC](https://github.com/Horizon-OC/Horizon-OC)) |
-| **Controls** | Targeting mode, camera invert, analog camera, rumble |
+| **Performance** | Clock Profile is in the menu but **does not change clocks yet**. Use [sys-clk](https://github.com/retronx-team/sys-clk) instead ([Performance](#performance-overclock)) |
+| **Controls** | Analog camera, rumble |
 | **Menu** | Orange or gray theme, opacity, size |
 
 The table is the **Settings** tab. The **Controller bindings** tab remaps each N64 button to one or
@@ -179,6 +191,51 @@ rotation, and skeleton bones), so the 3D world (buildings, street, walls, props)
 moving in it advance at 60 fps. The distant parallax background is drawn from texture coordinates
 baked at the game tick, so that one 2D layer can still step at 30 fps while the 3D scene pans
 smoothly.
+
+## Performance (overclock)
+
+NX Options **Performance → Clock Profile** does not apply Horizon clocks yet. For the game to
+run well *today*, use a [sys-clk](https://github.com/retronx-team/sys-clk) profile (or an
+equivalent clock tool) along these lines:
+
+| Clock | Value |
+|---|---|
+| CPU | 1785 MHz |
+| GPU | 768 MHz |
+| Memory | 1600 MHz |
+
+Those are the clocks I've been using. There is likely headroom to run lower later; but I don't know when I'll be able to do that.
+
+## Known issues
+
+- **NX Options → Performance → Clock Profile:** the setting is stored, but it does not change
+  the console clocks. Use sys-clk as above.
+- **NX Options → Overlays → Show FPS:** the overlay does not work well at **Frame Rate 30**.
+  At 60 it is closer to usable (presents per second, plus pass 1 / pass 2 times).
+- **Opening logos** (Nintendo / Konami and similar boot screens) are still glitched.
+
+## Acknowledgements
+
+This port exists because of other people's work. In particular (exaustive list!):
+
+- [Goemon 64: Recompiled](https://github.com/klorfmorf/Goemon64Recomp) ([klorfmorf](https://github.com/klorfmorf)) — the PC recompilation this Switch port is built from: game patches, recompiled funcs, and the overall project shape.
+- [N64Recomp](https://github.com/N64Recomp/N64Recomp) — static MIPS-to-C translation; no CPU emulator.
+- [Zelda 64: Recompiled](https://github.com/Zelda64Recomp/Zelda64Recomp) — the project that proved N64Recomp + a native runtime as a way to ship N64 games on modern hardware.
+- [N64ModernRuntime](https://github.com/klorfmorf/N64ModernRuntime) (`goemon-patches`) — native libultra/runtime used here, forked for Goemon from [N64Recomp/N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime).
+- [mnsg](https://github.com/klorfmorf/mnsg) — matching decompilation of Mystical Ninja Starring Goemon; headers, types, and names used when writing patches.
+- [Goemon64RecompSyms](https://github.com/klorfmorf/Goemon64RecompSyms) — symbol files generated from that decomp for N64Recomp.
+- [Goemon64Recomp-Android](https://github.com/ogdanimal/Goemon64Recomp-Android) ([ogdanimal](https://github.com/ogdanimal)) — analog-camera architecture (private `Camera` copy, not C-button synthesis) ported into this tree.
+- [GLideN64](https://github.com/gonetz/GLideN64) ([gonetz](https://github.com/gonetz) and contributors) — OpenGL N64 renderer this NRO links.
+- [RT64](https://github.com/rt64/rt64) — extended GBI and interpolation design on the PC recomp; this port reimplements the pieces GLideN64 needs (`rt64_extended_gbi.h`, `gliden64_rt64ex.cpp`).
+- [Dear ImGui](https://github.com/ocornut/imgui) ([Omar Cornut](https://github.com/ocornut)) — NX Options UI.
+- Harbour Masters ports (e.g. [2ship2harkinian](https://github.com/HarbourMasters/2ship2harkinian)) — layout of the in-game settings / bindings menu this NX Options screen follows.
+- [DK64Recomp-NX](https://github.com/Trinalord777/DK64Recomp-NX) — Switch homebrew pattern of a recomp game + static GLideN64 on Mesa/EGL.
+- [libnx](https://github.com/switchbrew/libnx) / [switchbrew](https://github.com/switchbrew), [devkitPro](https://devkitpro.org/), [SDL2](https://github.com/libsdl-org/SDL), and [Mesa](https://www.mesa3d.org/) (EGL/OpenGL through the Switch portlibs) — the Horizon toolchain and window/GL stack.
+- [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) — custom firmware this homebrew runs on.
+- [sys-clk](https://github.com/retronx-team/sys-clk) — overclock profiles used until Clock Profile in the menu actually drives clocks. [Horizon OC](https://github.com/Horizon-OC/Horizon-OC) is the other clock tool the menu text still mentions.
+
+None of the above implies affiliation or endorsement. Konami and Nintendo own the game and
+the hardware; see [Disclaimer](#disclaimer).
 
 ## Building
 

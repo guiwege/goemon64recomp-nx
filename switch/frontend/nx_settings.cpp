@@ -49,9 +49,6 @@ const nx::SettingInfo SETTINGS[COUNT] = {
      "(handheld only): the docked clocks set in Horizon OC. CPU Boost (needs Horizon OC): the CPU at 1785 MHz, "
      "the official boost clock, docked and handheld.",
      1, {"Console Default", "Docked GPU in Handheld", "Horizon OC Docked Clocks", "CPU Boost (Horizon OC)"}},
-    {"Controls", "targeting_mode", "Targeting Mode",
-     "Switch: tap Z to lock on, tap again to release. Hold: hold Z to keep the lock.", 0, {"Switch", "Hold"}},
-    {"Controls", "invert_camera", "Invert Camera", "Inverts the third person camera controls.", 2, INVERT},
     {"Controls", "analog_camera", "Analog Camera",
      "On: the right stick orbits the camera. Off: original C-buttons on the right stick. "
      "While On, C mapped to the right analog is ignored; invert is Invert Analog Camera.",
