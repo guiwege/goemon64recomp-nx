@@ -128,24 +128,37 @@ extern "C" void recomp_get_resolution_scale(uint8_t* rdram, recomp_context* ctx)
     _return(ctx, ultramodern::get_resolution_scale());
 }
 
+static void store_s32(uint8_t* rdram, gpr addr, s32 value) {
+    MEM_W(0, addr) = (u32)value;
+}
+
+static void store_f32(uint8_t* rdram, gpr addr, float value) {
+    union {
+        float f;
+        uint32_t i;
+    } bits;
+    bits.f = value;
+    MEM_W(0, addr) = bits.i;
+}
+
 extern "C" void recomp_get_inverted_axes(uint8_t* rdram, recomp_context* ctx) {
-    s32* x_out = _arg<0, s32*>(rdram, ctx);
-    s32* y_out = _arg<1, s32*>(rdram, ctx);
+    gpr x_out = _arg<0, PTR(s32)>(rdram, ctx);
+    gpr y_out = _arg<1, PTR(s32)>(rdram, ctx);
 
     goemon64::CameraInvertMode mode = goemon64::get_camera_invert_mode();
 
-    *x_out = (mode == goemon64::CameraInvertMode::InvertX || mode == goemon64::CameraInvertMode::InvertBoth);
-    *y_out = (mode == goemon64::CameraInvertMode::InvertY || mode == goemon64::CameraInvertMode::InvertBoth);
+    store_s32(rdram, x_out, (mode == goemon64::CameraInvertMode::InvertX || mode == goemon64::CameraInvertMode::InvertBoth));
+    store_s32(rdram, y_out, (mode == goemon64::CameraInvertMode::InvertY || mode == goemon64::CameraInvertMode::InvertBoth));
 }
 
 extern "C" void recomp_get_analog_inverted_axes(uint8_t* rdram, recomp_context* ctx) {
-    s32* x_out = _arg<0, s32*>(rdram, ctx);
-    s32* y_out = _arg<1, s32*>(rdram, ctx);
+    gpr x_out = _arg<0, PTR(s32)>(rdram, ctx);
+    gpr y_out = _arg<1, PTR(s32)>(rdram, ctx);
 
     goemon64::CameraInvertMode mode = goemon64::get_analog_camera_invert_mode();
 
-    *x_out = (mode == goemon64::CameraInvertMode::InvertX || mode == goemon64::CameraInvertMode::InvertBoth);
-    *y_out = (mode == goemon64::CameraInvertMode::InvertY || mode == goemon64::CameraInvertMode::InvertBoth);
+    store_s32(rdram, x_out, (mode == goemon64::CameraInvertMode::InvertX || mode == goemon64::CameraInvertMode::InvertBoth));
+    store_s32(rdram, y_out, (mode == goemon64::CameraInvertMode::InvertY || mode == goemon64::CameraInvertMode::InvertBoth));
 }
 
 extern "C" void recomp_get_analog_cam_enabled(uint8_t* rdram, recomp_context* ctx) {
@@ -153,8 +166,8 @@ extern "C" void recomp_get_analog_cam_enabled(uint8_t* rdram, recomp_context* ct
 }
 
 extern "C" void recomp_get_camera_inputs(uint8_t* rdram, recomp_context* ctx) {
-    float* x_out = _arg<0, float*>(rdram, ctx);
-    float* y_out = _arg<1, float*>(rdram, ctx);
+    gpr x_out = _arg<0, PTR(float)>(rdram, ctx);
+    gpr y_out = _arg<1, PTR(float)>(rdram, ctx);
 
     // TODO expose this in the menu
     constexpr float radial_deadzone = 0.05f;
@@ -164,18 +177,19 @@ extern "C" void recomp_get_camera_inputs(uint8_t* rdram, recomp_context* ctx) {
     recomp::get_right_analog(&x, &y);
 
     float magnitude = sqrtf(x * x + y * y);
+    float ox = 0.0f;
+    float oy = 0.0f;
 
-    if (magnitude < radial_deadzone) {
-        *x_out = 0.0f;
-        *y_out = 0.0f;
-    }
-    else {
+    if (magnitude >= radial_deadzone) {
         float x_normalized = x / magnitude;
         float y_normalized = y / magnitude;
-
-        *x_out = x_normalized * ((magnitude - radial_deadzone) / (1 - radial_deadzone));
-        *y_out = y_normalized * ((magnitude - radial_deadzone) / (1 - radial_deadzone));
+        float scale = (magnitude - radial_deadzone) / (1 - radial_deadzone);
+        ox = x_normalized * scale;
+        oy = y_normalized * scale;
     }
+
+    store_f32(rdram, x_out, ox);
+    store_f32(rdram, y_out, oy);
 }
 
 extern "C" void recomp_set_right_analog_suppressed(uint8_t* rdram, recomp_context* ctx) {

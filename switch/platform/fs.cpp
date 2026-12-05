@@ -63,11 +63,11 @@ void goemon64::set_debug_mode_enabled(bool enabled) {
 }
 
 goemon64::TargetingMode goemon64::get_targeting_mode() {
-    return static_cast<TargetingMode>(nx::get(nx::Setting::TargetingMode));
+    return TargetingMode::Switch;
 }
 
 void goemon64::set_targeting_mode(TargetingMode mode) {
-    nx::set(nx::Setting::TargetingMode, static_cast<int>(mode));
+    (void)mode;
 }
 
 goemon64::AutosaveMode goemon64::get_autosave_mode() {
@@ -79,11 +79,11 @@ void goemon64::set_autosave_mode(AutosaveMode mode) {
 }
 
 goemon64::CameraInvertMode goemon64::get_camera_invert_mode() {
-    return static_cast<CameraInvertMode>(nx::get(nx::Setting::InvertCamera));
+    return CameraInvertMode::InvertNone;
 }
 
 void goemon64::set_camera_invert_mode(CameraInvertMode mode) {
-    nx::set(nx::Setting::InvertCamera, static_cast<int>(mode));
+    (void)mode;
 }
 
 goemon64::CameraInvertMode goemon64::get_analog_camera_invert_mode() {
@@ -111,8 +111,6 @@ void goemon64::load_config() {
     goemon64::set_bgm_volume(nx::get(nx::Setting::MusicVolume));
     goemon64::set_se_volume(nx::get(nx::Setting::SoundVolume));
     recomp::set_rumble_strength(nx::get(nx::Setting::Rumble));
-    goemon64::set_targeting_mode(static_cast<TargetingMode>(nx::get(nx::Setting::TargetingMode)));
-    goemon64::set_camera_invert_mode(static_cast<CameraInvertMode>(nx::get(nx::Setting::InvertCamera)));
     goemon64::set_analog_cam_mode(analog_cam_from_nx(nx::get(nx::Setting::AnalogCamera)));
     goemon64::set_analog_camera_invert_mode(
         static_cast<CameraInvertMode>(nx::get(nx::Setting::InvertAnalogCamera)));

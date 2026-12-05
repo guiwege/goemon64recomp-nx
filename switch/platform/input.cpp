@@ -1,4 +1,5 @@
 #include "input.hpp"
+#include "nx_bindings.h"
 #include "nx_log.hpp"
 #include "nx_menu.h"
 #include "nx_pad.hpp"
@@ -18,24 +19,7 @@
 
 namespace {
 
-// N64 controller bits — same values as DEFINE_N64_BUTTON_INPUTS in recomp_input.h.
-constexpr uint16_t N64_A = 0x8000;
-constexpr uint16_t N64_B = 0x4000;
-constexpr uint16_t N64_Z = 0x2000;
-constexpr uint16_t N64_START = 0x1000;
-constexpr uint16_t N64_DPAD_UP = 0x0800;
-constexpr uint16_t N64_DPAD_DOWN = 0x0400;
-constexpr uint16_t N64_DPAD_LEFT = 0x0200;
-constexpr uint16_t N64_DPAD_RIGHT = 0x0100;
-constexpr uint16_t N64_L = 0x0020;
-constexpr uint16_t N64_R = 0x0010;
-constexpr uint16_t N64_C_UP = 0x0008;
-constexpr uint16_t N64_C_DOWN = 0x0004;
-constexpr uint16_t N64_C_LEFT = 0x0002;
-constexpr uint16_t N64_C_RIGHT = 0x0001;
-
 constexpr float AXIS_MAX = 32767.0f;
-constexpr float C_BUTTON_THRESHOLD = 0.5f;
 constexpr float STICK_DEADZONE = 0.1f;
 // Re-armed on every VI while the game keeps rumble on, so a short duration
 // stops it promptly (same as DK64 RUMBLE_PULSE_MS; no PC ramp).
@@ -94,45 +78,6 @@ NxPad read_controller(SDL_GameController *controller) {
     return pad;
 }
 
-uint16_t to_n64_buttons(const NxPad &pad) {
-    struct Binding {
-        uint32_t nx;
-        uint16_t n64;
-    };
-    static constexpr Binding bindings[] = {
-        {NX_CONFIRM, N64_A},
-        {NX_CANCEL, N64_B},
-        {NX_ZL, N64_Z},
-        {NX_L, N64_L},
-        {NX_R, N64_R},
-        {NX_ZR, N64_R},
-        {NX_PLUS, N64_START},
-        {NX_UP, N64_DPAD_UP},
-        {NX_DOWN, N64_DPAD_DOWN},
-        {NX_LEFT, N64_DPAD_LEFT},
-        {NX_RIGHT, N64_DPAD_RIGHT},
-    };
-    uint16_t buttons = 0;
-    for (const Binding &binding : bindings) {
-        if (pad.buttons & binding.nx) {
-            buttons |= binding.n64;
-        }
-    }
-    if (pad.rx < -C_BUTTON_THRESHOLD) {
-        buttons |= N64_C_LEFT;
-    }
-    if (pad.rx > C_BUTTON_THRESHOLD) {
-        buttons |= N64_C_RIGHT;
-    }
-    if (pad.ry > C_BUTTON_THRESHOLD) {
-        buttons |= N64_C_UP;
-    }
-    if (pad.ry < -C_BUTTON_THRESHOLD) {
-        buttons |= N64_C_DOWN;
-    }
-    return buttons;
-}
-
 NxPad copy_snapshot() {
     std::lock_guard lock{pad_mutex};
     return pad_snapshot;
@@ -156,7 +101,9 @@ void adopt_controller(SDL_GameController *pad) {
 int g_gyro_sensitivity = 0;
 int g_mouse_sensitivity = 0;
 int g_joystick_deadzone = 5;
-bool g_right_analog_suppressed = false;
+// Written by patches (Impact / scripted). Does not zero get_right_analog;
+// C-buttons mapped to RStick* are skipped in to_n64_buttons while Analog Camera is On.
+[[maybe_unused]] bool g_right_analog_suppressed = false;
 recomp::BackgroundInputMode g_background_input_mode = recomp::BackgroundInputMode::On;
 
 using input_mapping = std::array<recomp::InputField, recomp::bindings_per_input>;
@@ -243,20 +190,10 @@ bool recomp::get_n64_input(int controller_num, uint16_t *buttons_out, float *x_o
         (void)start_filter.apply(pad.buttons, SDL_GetTicks64());
         pad = NxPad{};
     } else {
-        if (nx::get(nx::Setting::FaceButtons) != 0) {
-            const uint32_t confirm = pad.buttons & NX_CONFIRM;
-            const uint32_t cancel = pad.buttons & NX_CANCEL;
-            pad.buttons &= ~(NX_CONFIRM | NX_CANCEL);
-            if (confirm != 0) {
-                pad.buttons |= NX_CANCEL;
-            }
-            if (cancel != 0) {
-                pad.buttons |= NX_CONFIRM;
-            }
-        }
         pad.buttons = start_filter.apply(pad.buttons, SDL_GetTicks64());
     }
-    *buttons_out = to_n64_buttons(pad);
+    // Table lookup. Analog Camera On skips RStick* direction slots.
+    *buttons_out = nx::bindings::to_n64_buttons(pad);
     *x_out = pad.lx;
     *y_out = pad.ly;
     return true;
@@ -328,10 +265,21 @@ void recomp::get_mouse_deltas(float *x, float *y) {
 void recomp::get_right_analog(float *x, float *y) {
     float rx = 0.0f;
     float ry = 0.0f;
-    if (!g_right_analog_suppressed && !goemon64nx_menu_owns_pad()) {
+    // Same as PC: suppress does not zero the raw stick. NX Options still does.
+    if (!goemon64nx_menu_owns_pad()) {
         const NxPad pad = copy_snapshot();
         rx = pad.rx;
         ry = pad.ry;
+        // Analog camera runs from the same game-thread hook as poll_inputs, but
+        // a zero snapshot still happens if this is called before the first
+        // osContStartReadData. Read SDL live as a fallback.
+        if (rx == 0.0f && ry == 0.0f) {
+            SDL_GameController *controller = current_controller.load();
+            if (controller != nullptr) {
+                rx = read_axis(controller, SDL_CONTROLLER_AXIS_RIGHTX);
+                ry = -read_axis(controller, SDL_CONTROLLER_AXIS_RIGHTY);
+            }
+        }
     }
     if (x != nullptr) {
         *x = rx;

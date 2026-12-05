@@ -164,6 +164,7 @@ set(GOEMON64_GAME_SOURCES
   "${SWITCH_DIR}/platform/vsync.cpp"
   "${SWITCH_DIR}/platform/perf.cpp"
   "${SWITCH_DIR}/frontend/nx_settings.cpp"
+  "${SWITCH_DIR}/frontend/nx_bindings.cpp"
   "${SWITCH_DIR}/frontend/nx_menu.cpp"
   "${SWITCH_DIR}/frontend/nx_menu_widgets.cpp"
   "${REPO_ROOT}/src/main/register_overlays.cpp"

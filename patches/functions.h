@@ -58,5 +58,8 @@ s32 func_802192B4_5D4784(s32 seed);
 u32 func_80023E94_24A94(u32 event_id);
 f32 func_80003E10_4A10(s32 value); // math_sin
 void func_8001136C_11F6C(Task *task); // something to do with arrows in menus
+s32 func_801CE4D0_58A3E0(void *task, f32 *out, f32 x, f32 z, f32 speed);
+void func_801F8670_5B4580(void *node, s32 width, s32 height);
+void func_8000FE1C_10A1C(u32 sound_id, void *cam, u32 x, u32 z, u32 a, u32 b);
 
 #endif // GAME_FUNCS_H
