@@ -31,9 +31,10 @@ enum NxButton : uint32_t {
 // Game defaults (unchanged): south = N64 A, west = N64 B
 constexpr uint32_t NX_CONFIRM = NX_A;
 constexpr uint32_t NX_CANCEL = NX_X;
-// Menu (printed Switch labels): A confirm, B cancel
+// Menu (printed Switch labels): A confirm, B cancel, Y unbind
 constexpr uint32_t NX_MENU_CONFIRM = NX_B; // printed A
 constexpr uint32_t NX_MENU_CANCEL = NX_A;  // printed B
+constexpr uint32_t NX_MENU_UNBIND = NX_X;  // printed Y
 
 struct NxPad {
     uint32_t buttons = 0;

@@ -526,6 +526,20 @@ void adjust_row(int direction) {
     }
 }
 
+// Printed Y clears the focused slot of the selected N64 button (leave it unbound).
+void clear_selected_bind() {
+    if (tab != TAB_CONTROLS || selected < 0 || selected >= nx::bindings::kButtonCount) {
+        return;
+    }
+    const auto button = static_cast<nx::bindings::Button>(selected);
+    const int slot = control_slot[selected];
+    if (nx::bindings::get(button, slot) == nx::bindings::Source::None) {
+        return;
+    }
+    nx::bindings::set(button, slot, nx::bindings::Source::None);
+    changed = true;
+}
+
 void activate_row() {
     if (tab == TAB_CONTROLS) {
         if (selected == CONTROLS_RESET_ROW) {
@@ -640,6 +654,8 @@ void handle_zone_input(uint32_t pressed, uint32_t actions) {
                 adjust_row(-1);
             } else if (actions & NX_RIGHT) {
                 adjust_row(1);
+            } else if ((actions & NX_MENU_UNBIND) && tab == TAB_CONTROLS) {
+                clear_selected_bind();
             } else if (actions & NX_MENU_CONFIRM) {
                 activate_row();
             }
@@ -1001,7 +1017,7 @@ void draw_footer(const Theme &theme) {
                        : zone == Zone::Sidebar ? "Up/Down Section A Open L/R Tab B Close"
                        : zone == Zone::Content
                            ? (tab == TAB_CONTROLS
-                                  ? "Up/Down Select Left/Right Slot A Bind B Back"
+                                  ? "Up/Down Select Left/Right Slot A Bind Y Unbind B Back"
                                   : "Up/Down Select Left/Right Change A Toggle or choose B Back")
                            : "Left/Right Choose A Select B Back";
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y -
@@ -1037,7 +1053,8 @@ void draw_modal(ImVec2 screen, const Theme &theme) {
             nx::menu::dialog(draw, screen, "Buttons",
                              {"- and + Open or close this menu", "L / R Previous or next tab",
                               "Up / Down Section, then setting", "A Open, toggle, choose",
-                              "Left / Right Change a value", "B Back, then close",
+                              "Left / Right Change a value", "Y Unbind (Controller bindings)",
+                              "B Back, then close",
                               "Up on the first section reaches these buttons."},
                              "A or B Close", theme);
             break;
